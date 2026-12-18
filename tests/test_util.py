@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from ndoor.util import ci_get, normalize_base_url
+from tndoor.util import ci_get, normalize_base_url
 
 
 class CiGetTests(unittest.TestCase):

@@ -3,7 +3,7 @@
 Use this before tagging or publishing a release. Do not push or tag unless the
 user asks.
 
-1. Update the version in both `ndoor/__init__.py` and `pyproject.toml`.
+1. Update the version in both `tndoor/__init__.py` and `pyproject.toml`.
 2. Run the test suite from a clean checkout:
 
    ```sh
@@ -13,8 +13,8 @@ user asks.
 3. Verify both invocation paths:
 
    ```sh
-   python -m ndoor --version
-   python -m ndoor --help
+   python -m tndoor --version
+   python -m tndoor --help
    ```
 
 4. Verify packaging in a throwaway virtual environment:
@@ -22,11 +22,11 @@ user asks.
    ```sh
    python -m venv .work/venv-release
    .work/venv-release/bin/python -m pip install .
-   .work/venv-release/bin/2ndoor --version
+   .work/venv-release/bin/tndoor --version
    ```
 
    On Windows use `.work\venv-release\Scripts\python.exe` and
-   `.work\venv-release\Scripts\2ndoor.exe`.
+   `.work\venv-release\Scripts\tndoor.exe`.
 
 5. Check the working tree and whitespace:
 

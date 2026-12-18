@@ -1,9 +1,10 @@
 """OS credential vault backends for Windows and Linux.
 
 Backends store an opaque UTF-8 payload (JSON produced by
-:mod:`ndoor.credentials`) and never log or print secret values. Each backend
-reads and deletes both the current ``2ndoor`` identifiers and the legacy
-``my2n-door`` identifiers so existing installs keep working after the rename.
+:mod:`tndoor.credentials`) and never log or print secret values. Each backend
+reads and deletes both the current ``tndoor`` identifiers and legacy
+identifiers from earlier project names (``2ndoor`` and ``my2n-door``) so
+existing installs keep working after renames.
 """
 
 from __future__ import annotations
@@ -20,10 +21,10 @@ from typing import Any, Sequence
 
 from .constants import (
     KEYCTL_DESC,
-    LEGACY_KEYCTL_DESC,
-    LEGACY_LIBSECRET_SCHEMA,
-    LEGACY_VAULT_SERVICE,
-    LEGACY_WINDOWS_TARGET,
+    LEGACY_KEYCTL_DESCS,
+    LEGACY_LIBSECRET_SCHEMAS,
+    LEGACY_VAULT_SERVICES,
+    LEGACY_WINDOWS_TARGETS,
     LIBSECRET_SCHEMA,
     VAULT_ACCOUNT,
     VAULT_LABEL,
@@ -161,7 +162,7 @@ class WindowsCredentialVault(VaultBackend):
         cred.AttributeCount = 0
         cred.Attributes = None
         cred.TargetAlias = None
-        cred.UserName = "2ndoor"
+        cred.UserName = "tndoor"
         if not advapi32.CredWriteW(ctypes.byref(cred), 0):
             err = ctypes.get_last_error()
             raise VaultError(f"CredWriteW failed: {ctypes.FormatError(err).strip()} (error {err})")
@@ -205,10 +206,12 @@ class LibsecretVault(VaultBackend):
         self._mode: str | None = None
         self._Secret: Any = None
         self._schema: Any = None
-        self._legacy_schema: Any = None
+        self._legacy_schemas: list[Any] = []
         self._collection_path: str | None = None
         self._attrs = {"service": VAULT_SERVICE, "account": VAULT_ACCOUNT}
-        self._legacy_attrs = {"service": LEGACY_VAULT_SERVICE, "account": VAULT_ACCOUNT}
+        self._legacy_attrs = [
+            {"service": service, "account": VAULT_ACCOUNT} for service in LEGACY_VAULT_SERVICES
+        ]
         self._tool: str | None = None
 
     @property
@@ -244,9 +247,10 @@ class LibsecretVault(VaultBackend):
                 "account": secret.SchemaAttributeType.STRING,
             }
             self._schema = secret.Schema.new(LIBSECRET_SCHEMA, secret.SchemaFlags.NONE, dict(attribute_types))
-            self._legacy_schema = secret.Schema.new(
-                LEGACY_LIBSECRET_SCHEMA, secret.SchemaFlags.NONE, dict(attribute_types)
-            )
+            self._legacy_schemas = [
+                secret.Schema.new(schema_name, secret.SchemaFlags.NONE, dict(attribute_types))
+                for schema_name in LEGACY_LIBSECRET_SCHEMAS
+            ]
             self._collection_path = collection.get_object_path()
             self._mode = "gi"
             return
@@ -291,15 +295,23 @@ class LibsecretVault(VaultBackend):
                 value = self._Secret.password_lookup_sync(self._schema, self._attrs, None)
                 if value:
                     return value
-                if self._legacy_schema is not None:
-                    value = self._Secret.password_lookup_sync(self._legacy_schema, self._legacy_attrs, None)
+                for schema, attrs in zip(self._legacy_schemas, self._legacy_attrs):
+                    value = self._Secret.password_lookup_sync(schema, attrs, None)
+                    if value:
+                        return value
             except Exception as exc:
                 raise VaultError(f"libsecret lookup failed: {exc}") from None
-            return value if value else None
+            return None
         value = self._lookup_tool(VAULT_SERVICE)
-        if value is None and LEGACY_VAULT_SERVICE != VAULT_SERVICE:
-            value = self._lookup_tool(LEGACY_VAULT_SERVICE)
-        return value
+        if value is not None:
+            return value
+        for service in LEGACY_VAULT_SERVICES:
+            if service == VAULT_SERVICE:
+                continue
+            value = self._lookup_tool(service)
+            if value is not None:
+                return value
+        return None
 
     def write(self, payload: str) -> None:
         self._load()
@@ -331,9 +343,7 @@ class LibsecretVault(VaultBackend):
         self._load()
         if self._mode == "gi":
             removed = False
-            pairs = [(self._schema, self._attrs)]
-            if self._legacy_schema is not None:
-                pairs.append((self._legacy_schema, self._legacy_attrs))
+            pairs = [(self._schema, self._attrs), *zip(self._legacy_schemas, self._legacy_attrs)]
             for schema, attrs in pairs:
                 try:
                     existing = self._Secret.password_lookup_sync(schema, attrs, None)
@@ -347,9 +357,7 @@ class LibsecretVault(VaultBackend):
                 removed = True
             return removed
         removed = False
-        services = [VAULT_SERVICE]
-        if LEGACY_VAULT_SERVICE != VAULT_SERVICE:
-            services.append(LEGACY_VAULT_SERVICE)
+        services = list(dict.fromkeys([VAULT_SERVICE, *LEGACY_VAULT_SERVICES]))
         for service in services:
             proc = self._run_tool(["lookup", "service", service, "account", VAULT_ACCOUNT])
             if proc.returncode != 0:
@@ -456,7 +464,7 @@ class KeyctlVault(VaultBackend):
 def get_vault_backends() -> list[VaultBackend]:
     """Return the vault backends to try, in priority order, for this platform."""
     if os.name == "nt":
-        return [WindowsCredentialVault(WINDOWS_TARGET, (LEGACY_WINDOWS_TARGET,))]
+        return [WindowsCredentialVault(WINDOWS_TARGET, LEGACY_WINDOWS_TARGETS)]
     if sys.platform.startswith("linux"):
-        return [LibsecretVault(), KeyctlVault(KEYCTL_DESC, (LEGACY_KEYCTL_DESC,))]
+        return [LibsecretVault(), KeyctlVault(KEYCTL_DESC, LEGACY_KEYCTL_DESCS)]
     return []

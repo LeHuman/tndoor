@@ -2,10 +2,11 @@
 
 ## Objective
 
-Open a My2N-connected door instantly from a terminal or script by replaying the
-My2N Android app's cloud open-door request, without going through a call flow.
-A future Android widget may call the same CLI/API logic, but no widget is
-implemented in this repository yet.
+TNDoor (slug: `tndoor`, pronounced "tandoor") opens a My2N-connected door
+instantly from a terminal or script by replaying the My2N Android app's cloud
+open-door request, without going through a call flow. A future Android widget
+may call the same CLI/API logic, but no widget is implemented in this repository
+yet.
 
 ## Functional requirements
 
@@ -34,22 +35,24 @@ implemented in this repository yet.
 - Interactive prompts must hide the password.
 - Credential files support JSON (`email`, `password`, optional `device`,
   `switch`, `base_url`) or `key=value` lines. Default paths are
-  `%APPDATA%\2ndoor\credentials.json` on Windows and
-  `${XDG_CONFIG_HOME:-~/.config}/2ndoor/credentials.json` on Linux.
+  `%APPDATA%\tndoor\credentials.json` on Windows and
+  `${XDG_CONFIG_HOME:-~/.config}/tndoor/credentials.json` on Linux.
 - POSIX credential files are written with mode `0600`; group/other-readable
-  files produce a warning. Reads fall back to the pre-rename `my2n-door`
-  default directory when the new `2ndoor` file is absent; `forget` removes both.
+  files produce a warning. Reads fall back to the pre-rename default
+  directories (`2ndoor`, then `my2n-door`) when the new `tndoor` file is absent;
+  `forget` removes all of them.
 - Windows uses Credential Manager (`CredWriteW`/`CredReadW`/`CredDeleteW`,
-  generic target `2ndoor:credentials`) through `ctypes`, with no admin
+  generic target `tndoor:credentials`) through `ctypes`, with no admin
   requirement.
 - Linux tries Secret Service (PyGObject `Secret` only when a default collection
   exists and is unlocked; otherwise `secret-tool` when installed), then the
-  kernel user keyring (`keyctl` description `2ndoor:credentials`).
+  kernel user keyring (`keyctl` description `tndoor:credentials`).
 - `keyctl` is not reboot-persistent. `setup --store auto` requires a persistent
   vault and falls back to the file when only keyctl is available; explicit
   `--store vault` may use keyctl with a reboot warning.
-- Backends also read and delete pre-rename `my2n-door` vault identifiers so
-  existing installations keep working; new writes use `2ndoor` identifiers.
+- Backends also read and delete pre-rename vault identifiers (`2ndoor` and
+  `my2n-door`) so existing installations keep working; new writes use `tndoor`
+  identifiers.
 - `keyring` is not a dependency and should not be added.
 
 ## HTTP/request requirements

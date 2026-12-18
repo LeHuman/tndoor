@@ -7,7 +7,7 @@ import json
 import unittest
 from typing import Sequence
 
-from ndoor.api import (
+from tndoor.api import (
     My2nApi,
     auth_headers,
     basic_auth,
@@ -15,10 +15,10 @@ from ndoor.api import (
     error_detail,
     extract_error_code,
 )
-from ndoor.constants import HTTP_TIMEOUT
-from ndoor.errors import ApiError
-from ndoor.models import DeviceCredentials
-from ndoor.transport import Header, HttpResponse
+from tndoor.constants import HTTP_TIMEOUT
+from tndoor.errors import ApiError
+from tndoor.models import DeviceCredentials
+from tndoor.transport import Header, HttpResponse
 
 
 def make_response(status: int = 200, body: bytes = b"{}", headers: dict[str, str] | None = None) -> HttpResponse:

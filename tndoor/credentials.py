@@ -18,24 +18,24 @@ from .util import ci_get, normalize_base_url
 from .vaults import VaultBackend, get_vault_backends
 
 
+def _config_root() -> Path:
+    """Return the per-user configuration root for this platform."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base)
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return Path(base).expanduser() if base else Path.home() / ".config"
+
+
 def default_file_path() -> Path:
     """Return the platform's default credentials file path."""
-    if os.name == "nt":
-        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(base) / "2ndoor" / CREDENTIAL_FILE_NAME
-    base = os.environ.get("XDG_CONFIG_HOME")
-    root = Path(base).expanduser() if base else Path.home() / ".config"
-    return root / "2ndoor" / CREDENTIAL_FILE_NAME
+    return _config_root() / "tndoor" / CREDENTIAL_FILE_NAME
 
 
-def legacy_default_file_path() -> Path:
-    """Return the pre-rename default credentials file path for read fallback."""
-    if os.name == "nt":
-        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(base) / "my2n-door" / CREDENTIAL_FILE_NAME
-    base = os.environ.get("XDG_CONFIG_HOME")
-    root = Path(base).expanduser() if base else Path.home() / ".config"
-    return root / "my2n-door" / CREDENTIAL_FILE_NAME
+def legacy_default_file_paths() -> tuple[Path, ...]:
+    """Return pre-rename default credentials file paths for read fallback."""
+    root = _config_root()
+    return tuple(root / directory / CREDENTIAL_FILE_NAME for directory in ("2ndoor", "my2n-door"))
 
 
 def _credentials_to_dict(creds: Credentials) -> dict[str, Any]:
@@ -301,9 +301,10 @@ def load_credentials(source: str, file_path: str | Path | None) -> tuple[Credent
     if source == "file":
         path = Path(file_path).expanduser() if file_path else default_file_path()
         if file_path is None and not path.exists():
-            legacy = legacy_default_file_path()
-            if legacy.exists():
-                path = legacy
+            for legacy in legacy_default_file_paths():
+                if legacy.exists():
+                    path = legacy
+                    break
         return read_file_credentials(path), f"file {path}"
     if source == "vault":
         creds, backend, reasons = read_vault()
@@ -326,18 +327,18 @@ def load_credentials(source: str, file_path: str | Path | None) -> tuple[Credent
     if exists:
         return read_file_credentials(path), f"file {path}"
     if file_path is None:
-        legacy = legacy_default_file_path()
-        try:
-            legacy_exists = legacy.exists()
-        except OSError:
-            legacy_exists = False
-        if legacy_exists:
-            return read_file_credentials(legacy), f"file {legacy}"
+        for legacy in legacy_default_file_paths():
+            try:
+                legacy_exists = legacy.exists()
+            except OSError:
+                legacy_exists = False
+            if legacy_exists:
+                return read_file_credentials(legacy), f"file {legacy}"
     if sys.stdin.isatty():
         print("No stored My2N credentials found; enter them now.", file=sys.stderr)
         return prompt_credentials(), "user input"
     vault_detail = "; ".join(reasons) if reasons else "not available"
     raise CredentialError(
         f"no My2N credentials found (vault: {vault_detail}; file: {path} not found). "
-        "Run `2ndoor setup`, pass --source prompt, or use --file PATH."
+        "Run `tndoor setup`, pass --source prompt, or use --file PATH."
     )

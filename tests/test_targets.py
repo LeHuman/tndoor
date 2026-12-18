@@ -7,9 +7,9 @@ import unittest
 from contextlib import redirect_stdout
 from typing import Sequence
 
-from ndoor.errors import ApiError, My2nError
-from ndoor.models import AccessDevice, DeviceCredentials, DoorSwitch, DoorTarget, MobileDevice
-from ndoor.targets import (
+from tndoor.errors import ApiError, My2nError
+from tndoor.models import AccessDevice, DeviceCredentials, DoorSwitch, DoorTarget, MobileDevice
+from tndoor.targets import (
     choose_switch,
     choose_target_for_open,
     format_switches,

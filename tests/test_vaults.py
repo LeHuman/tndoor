@@ -8,7 +8,7 @@ import sys
 import unittest
 import uuid
 
-from ndoor.vaults import KeyctlVault, LibsecretVault, WindowsCredentialVault, get_vault_backends
+from tndoor.vaults import KeyctlVault, LibsecretVault, WindowsCredentialVault, get_vault_backends
 
 
 class VaultSelectionTests(unittest.TestCase):
@@ -18,17 +18,21 @@ class VaultSelectionTests(unittest.TestCase):
         backends = get_vault_backends()
         if os.name == "nt":
             self.assertEqual([type(backend) for backend in backends], [WindowsCredentialVault])
-            self.assertEqual(backends[0].legacy_targets, ("my2n-door:credentials",))
+            self.assertEqual(
+                backends[0].legacy_targets, ("2ndoor:credentials", "my2n-door:credentials")
+            )
         elif sys.platform.startswith("linux"):
             self.assertEqual([type(backend) for backend in backends], [LibsecretVault, KeyctlVault])
-            self.assertEqual(backends[1].legacy_descs, ("my2n-door:credentials",))
+            self.assertEqual(
+                backends[1].legacy_descs, ("2ndoor:credentials", "my2n-door:credentials")
+            )
         else:
             self.assertEqual(backends, [])
 
     def test_windows_legacy_target_fallback_logic(self) -> None:
         class MemoryWindowsVault(WindowsCredentialVault):
             def __init__(self, store: dict[str, str]) -> None:
-                super().__init__("2ndoor:credentials", ("my2n-door:credentials",))
+                super().__init__("tndoor:credentials", ("2ndoor:credentials", "my2n-door:credentials"))
                 self.store = store
 
             def _read_target(self, target: str) -> str | None:
@@ -49,7 +53,7 @@ class KeyctlVaultTests(unittest.TestCase):
     """Round-trip temporary keyctl entries without touching the default entry."""
 
     def _new_desc(self, prefix: str) -> str:
-        return f"2ndoor-selftest:{prefix}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        return f"tndoor-selftest:{prefix}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
     def test_roundtrip(self) -> None:
         desc = self._new_desc("new")

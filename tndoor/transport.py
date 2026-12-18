@@ -30,7 +30,7 @@ class HttpResponse:
 
 
 class HttpTransport(Protocol):
-    """Minimal transport interface consumed by :class:`ndoor.api.My2nApi`."""
+    """Minimal transport interface consumed by :class:`tndoor.api.My2nApi`."""
 
     def request(
         self,

@@ -1,1 +1,1 @@
-"""Tests for the 2ndoor package."""
+"""Tests for the TNDoor package."""

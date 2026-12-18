@@ -111,32 +111,35 @@ Default base URL: `https://my2n.com/`. Override with `--base-url` or stored
 
 - Windows: `WindowsCredentialVault` uses `ctypes` calls to `advapi32`
   (`CredWriteW`/`CredReadW`/`CredDeleteW`) with generic target
-  `2ndoor:credentials`, `CRED_PERSIST_LOCAL_MACHINE`. No admin rights.
+  `tndoor:credentials`, `CRED_PERSIST_LOCAL_MACHINE`. No admin rights.
 - Linux: `LibsecretVault` first tries PyGObject's `Secret` only when a default
   collection exists and is unlocked; if GI bindings are unavailable it uses
   `secret-tool` when installed (with timeouts, because a missing collection can
   leave `secret-tool` waiting on a prompt). Then `KeyctlVault` uses
-  `keyctl` user keyring `@u` with description `2ndoor:credentials`.
+  `keyctl` user keyring `@u` with description `tndoor:credentials`.
 - `keyctl` is cleared on reboot. `setup --store auto` requires a persistent
   backend and falls back to a mode-`0600` credentials file; explicit
   `--store vault` may use keyctl with a reboot warning.
 - File format: JSON (`email`, `password`, optional `device`, `switch`,
   `base_url`) or `email=`/`password=` lines. Default paths:
-  `%APPDATA%\2ndoor\credentials.json` and
-  `${XDG_CONFIG_HOME:-~/.config}/2ndoor/credentials.json`. POSIX files are
+  `%APPDATA%\tndoor\credentials.json` and
+  `${XDG_CONFIG_HOME:-~/.config}/tndoor/credentials.json`. POSIX files are
   atomic-written with mode `0600`; group/other-readable files warn.
 - `auto` credential reading order: OS vault -> file -> interactive prompt if
   stdin is a TTY; otherwise a clear error.
-- The `2ndoor` identifiers are current. All vault backends also read and delete
-  the pre-rename `my2n-door` identifiers (`my2n-door:credentials`,
-  `my2n-door` service name, `com.my2n-door.credentials` schema), and default
-  file reads fall back to the old `my2n-door` config directory. New writes use
-  `2ndoor` identifiers; `forget` removes both new and legacy entries/files.
+- The `tndoor` identifiers are current (`tndoor` service, `tndoor:credentials`
+  Windows/keyctl id, `com.tndoor.credentials` libsecret schema, `tndoor` config
+  directory). All vault backends also read and delete the legacy identifiers
+  from both earlier names: `2ndoor` (`2ndoor:credentials`,
+  `com.ndoor.credentials`) and `my2n-door` (`my2n-door:credentials`,
+  `com.my2n-door.credentials`). Default file reads fall back to the old
+  `2ndoor` and `my2n-door` config directories. New writes use `tndoor`
+  identifiers; `forget` removes new and legacy entries/files.
 - `keyring` package is intentionally not a dependency.
 
 ## D9. CLI design
 
-- `open` is the default command (`2ndoor` == `2ndoor open`).
+- `open` is the default command (`tndoor` == `tndoor open`).
 - Commands: `open`, `list`, `setup`, `forget`.
 - Stored `device` now holds the access-device ID from the phonebook. Older
   credential stores that still hold the mobile API device ID remain supported:
@@ -147,16 +150,17 @@ Default base URL: `https://my2n.com/`. Override with `--base-url` or stored
 
 ## D10. Release packaging and refactor
 
-- Project/distribution name: `2ndoor`; version `0.2.0` after the rename.
+- Project title: `TNDoor`; slug/distribution/command: `tndoor`; version `0.3.0`
+  after the latest rename.
 - Replaced the single root script and shell/`.cmd` launchers with a pure
-  Python package `ndoor/` and `pyproject.toml`. The import package is `ndoor`
-  rather than `2ndoor` because Python module identifiers cannot start with a
-  digit; the distribution and console script are `2ndoor`.
+  Python package `tndoor/` and `pyproject.toml`. Distribution, console script,
+  and import package are all `tndoor`; the repository folder was also renamed
+  to `tndoor`.
 - Runtime target: Python >= 3.10, standard library only.
-- Console script: `2ndoor = "ndoor.cli:main"`. Also runnable as
-  `python -m ndoor`.
+- Console script: `tndoor = "tndoor.cli:main"`. Also runnable as
+  `python -m tndoor`.
 - Added `README.md` with reposcrape metadata, `LICENSE` (MIT, attributed to
-  "2ndoor contributors"), `tests/` using stdlib `unittest`, CI workflow, and
+  "TNDoor contributors"), `tests/` using stdlib `unittest`, CI workflow, and
   this `.agents/` context folder.
 - Tests use fake transports and temporary files; they never touch real
   credential vault entries or the network.
@@ -166,25 +170,33 @@ Default base URL: `https://my2n.com/`. Override with `--base-url` or stored
   `cli.py` (commands/argparse), `models.py`, `util.py`, `constants.py`,
   `errors.py`.
 
-## D11. Rename from my2n-door to 2ndoor
+## D11. Historical: rename from my2n-door to 2ndoor (superseded by D12)
 
-- Renamed the project, distribution, README title, CLI program name, console
-  script, documentation, and agent context to `2ndoor`.
-- Renamed the Python package directory from `my2n_door/` to `ndoor/` and
-  updated all imports and test references. `2ndoor` is not a valid Python
-  identifier, so `ndoor` is used for imports while `2ndoor` remains the
-  user-facing name.
-- Bumped the version to `0.2.0`.
-- New credential stores use `2ndoor` identifiers (Windows target
-  `2ndoor:credentials`, keyctl description `2ndoor:credentials`, libsecret
-  service `2ndoor`/schema `com.ndoor.credentials`, default config directory
-  `2ndoor`). Legacy `my2n-door` entries remain readable and deletable; no
-  automatic migration is performed. Running `setup` again writes the new
-  identifier, while `list`/`open` continue to read the legacy entry.
+- This intermediate rename used `2ndoor` as the user-facing name, `ndoor/` as
+  the import package (because Python module identifiers cannot start with a
+  digit), and version `0.2.0`. It was superseded by the TNDoor rename.
+- Its credential identifiers (`2ndoor`, `2ndoor:credentials`,
+  `com.ndoor.credentials`, `2ndoor` config directory) are retained only as
+  legacy read/delete fallbacks.
+
+## D12. Rename to TNDoor (slug: tndoor, pronounced "tandoor")
+
+- Project title is `TNDoor`; slug, distribution name, console script, import
+  package, repository folder, default config directory, and documentation
+  command are `tndoor`.
+- Renamed the Python package directory from `ndoor/` to `tndoor/` and updated
+  all imports, tests, docs, and absolute references. Unlike `2ndoor`, `tndoor`
+  is a valid Python identifier, so `python -m tndoor` and
+  `from tndoor...` work directly.
+- Bumped the version to `0.3.0`.
+- New credential stores use `tndoor` identifiers. Legacy `2ndoor` and
+  `my2n-door` entries remain readable and deletable; no automatic migration is
+  performed. Running `setup` again writes the new identifier, while
+  `list`/`open` continue to read the legacy entry.
 - The API host `my2n.com`, My2N product names, and endpoint paths are unchanged
   because they belong to the external service, not the project name.
 
-## D12. Explored but not needed
+## D13. Explored but not needed
 
 - `middleware/api/mvsdk/v1/device` and `/sip-proxy` work with Basic auth but
   are not needed for opening a door.

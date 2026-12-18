@@ -3,13 +3,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "2ndoor"
-version = "0.2.0"
-description = "Open a My2N-connected door from the command line via the My2N cloud API."
+name = "tndoor"
+version = "0.3.0"
+description = "TNDoor: open a My2N-connected door from the command line via the My2N cloud API."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-keywords = ["2ndoor", "my2n", "2n", "intercom", "door", "access-control", "cli", "smart-home"]
+keywords = ["tndoor", "tandoor", "my2n", "2n", "intercom", "door", "access-control", "cli", "smart-home"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -30,10 +30,10 @@ classifiers = [
 dependencies = []
 
 [project.scripts]
-2ndoor = "ndoor.cli:main"
+tndoor = "tndoor.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["ndoor*"]
+include = ["tndoor*"]
 
 [tool.setuptools.package-data]
-ndoor = ["py.typed"]
+tndoor = ["py.typed"]

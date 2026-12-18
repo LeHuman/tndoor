@@ -1,4 +1,4 @@
-"""Command-line interface for 2ndoor."""
+"""Command-line interface for TNDoor."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .credentials import (
     default_file_path,
     delete_file_credentials,
     delete_vault,
-    legacy_default_file_path,
+    legacy_default_file_paths,
     load_credentials,
     resolve_base_url,
     write_file_credentials,
@@ -50,7 +50,7 @@ def _report_stored_vault(backend: VaultBackend) -> None:
     if not backend.persistent:
         print(
             "Note: the Linux kernel keyring is cleared on reboot; "
-            "use `2ndoor setup --store file` if you want it to survive reboots.",
+            "use `tndoor setup --store file` if you want it to survive reboots.",
             file=sys.stderr,
         )
 
@@ -184,7 +184,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     if selected:
         print(f"Default device: {selected.name or selected.id} (id {selected.id}), switch {switch}.")
     elif verified:
-        print("Tip: run `2ndoor list`, then `2ndoor --device <id>` or `2ndoor setup --device <id>`.")
+        print("Tip: run `tndoor list`, then `tndoor --device <id>` or `tndoor setup --device <id>`.")
 
 
 def cmd_forget(args: argparse.Namespace) -> None:
@@ -199,7 +199,7 @@ def cmd_forget(args: argparse.Namespace) -> None:
         if args.file:
             paths = [Path(args.file).expanduser()]
         else:
-            paths = list(dict.fromkeys([default_file_path(), legacy_default_file_path()]))
+            paths = list(dict.fromkeys([default_file_path(), *legacy_default_file_paths()]))
         for path in paths:
             if delete_file_credentials(path):
                 deleted.append(f"file {path}")
@@ -238,19 +238,19 @@ def _add_credential_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
-        prog="2ndoor",
+        prog="tndoor",
         description="Open a My2N-connected door via the My2N cloud API (no call needed).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  2ndoor                       Open the default door using auto credentials\n"
-            "  2ndoor --device 123456       Open a specific door device id\n"
-            "  2ndoor list                  List door devices and switches on the account\n"
-            "  2ndoor setup                 Store credentials + default door device\n"
-            "  2ndoor setup --store file    Store credentials in ~/.config/2ndoor/\n"
-            "  2ndoor --source prompt       Ask for email/password this run\n"
-            "  2ndoor --source file --file ~/2ndoor.json\n"
-            "  2ndoor forget                Remove stored credentials\n"
+            "  tndoor                       Open the default door using auto credentials\n"
+            "  tndoor --device 123456       Open a specific door device id\n"
+            "  tndoor list                  List door devices and switches on the account\n"
+            "  tndoor setup                 Store credentials + default door device\n"
+            "  tndoor setup --store file    Store credentials in ~/.config/tndoor/\n"
+            "  tndoor --source prompt       Ask for email/password this run\n"
+            "  tndoor --source file --file ~/tndoor.json\n"
+            "  tndoor forget                Remove stored credentials\n"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
