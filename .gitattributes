@@ -1,0 +1,4 @@
+* text=auto
+my2n_door.py text eol=lf
+my2n-door text eol=lf
+*.cmd text eol=crlf

@@ -1,0 +1,9 @@
+# Local research workspace (APKs, decompiled sources, logs)
+.work/
+# Python
+__pycache__/
+*.py[cod]
+# Credentials / local secrets
+credentials.json
+*.credentials.json
+.env
