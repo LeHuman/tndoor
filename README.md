@@ -46,6 +46,14 @@ Install the package to get the `my2n-door` command:
 python -m pip install .
 ```
 
+On Linux distributions that mark the system Python as externally managed (PEP 668), install into a virtual environment instead:
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install .
+```
+
 Or run directly from a checkout without installing:
 
 ```sh
