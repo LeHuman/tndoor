@@ -80,7 +80,7 @@ def resolve_target(targets: Sequence[DoorTarget], spec: str) -> DoorTarget:
         index = int(spec)
         if 1 <= index <= len(targets):
             return targets[index - 1]
-    raise My2nError(f"device {spec!r} not found; run `my2n-door list` to see devices")
+    raise My2nError(f"device {spec!r} not found; run `2ndoor list` to see devices")
 
 
 def ensure_openable(target: DoorTarget) -> None:
@@ -150,7 +150,7 @@ def choose_target_for_open(
         except My2nError as exc:
             raise My2nError(
                 f"stored default door device {stored_spec!r} could not be resolved: {exc}. "
-                "Run `my2n-door list` or `my2n-door setup --device <id>`."
+                "Run `2ndoor list` or `2ndoor setup --device <id>`."
             ) from None
         ensure_openable(target)
         return target
@@ -161,8 +161,8 @@ def choose_target_for_open(
     if not sys.stdin.isatty():
         listing = ", ".join(_format_name_id(target.name, target.id) for target in openable)
         raise My2nError(
-            f"multiple openable door devices found: {listing}; pass --device ID/name/# (see `my2n-door list`) "
-            "or save a default with `my2n-door setup --device <id>`"
+            f"multiple openable door devices found: {listing}; pass --device ID/name/# (see `2ndoor list`) "
+            "or save a default with `2ndoor setup --device <id>`"
         )
     return prompt_openable_device(openable)
 

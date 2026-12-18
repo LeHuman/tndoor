@@ -22,6 +22,16 @@ def default_file_path() -> Path:
     """Return the platform's default credentials file path."""
     if os.name == "nt":
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / "2ndoor" / CREDENTIAL_FILE_NAME
+    base = os.environ.get("XDG_CONFIG_HOME")
+    root = Path(base).expanduser() if base else Path.home() / ".config"
+    return root / "2ndoor" / CREDENTIAL_FILE_NAME
+
+
+def legacy_default_file_path() -> Path:
+    """Return the pre-rename default credentials file path for read fallback."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(base) / "my2n-door" / CREDENTIAL_FILE_NAME
     base = os.environ.get("XDG_CONFIG_HOME")
     root = Path(base).expanduser() if base else Path.home() / ".config"
@@ -290,6 +300,10 @@ def load_credentials(source: str, file_path: str | Path | None) -> tuple[Credent
         return prompt_credentials(), "user input"
     if source == "file":
         path = Path(file_path).expanduser() if file_path else default_file_path()
+        if file_path is None and not path.exists():
+            legacy = legacy_default_file_path()
+            if legacy.exists():
+                path = legacy
         return read_file_credentials(path), f"file {path}"
     if source == "vault":
         creds, backend, reasons = read_vault()
@@ -311,11 +325,19 @@ def load_credentials(source: str, file_path: str | Path | None) -> tuple[Credent
         exists = False
     if exists:
         return read_file_credentials(path), f"file {path}"
+    if file_path is None:
+        legacy = legacy_default_file_path()
+        try:
+            legacy_exists = legacy.exists()
+        except OSError:
+            legacy_exists = False
+        if legacy_exists:
+            return read_file_credentials(legacy), f"file {legacy}"
     if sys.stdin.isatty():
         print("No stored My2N credentials found; enter them now.", file=sys.stderr)
         return prompt_credentials(), "user input"
     vault_detail = "; ".join(reasons) if reasons else "not available"
     raise CredentialError(
         f"no My2N credentials found (vault: {vault_detail}; file: {path} not found). "
-        "Run `my2n-door setup`, pass --source prompt, or use --file PATH."
+        "Run `2ndoor setup`, pass --source prompt, or use --file PATH."
     )

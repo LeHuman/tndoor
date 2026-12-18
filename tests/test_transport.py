@@ -8,8 +8,8 @@ import socket
 import threading
 import unittest
 
-from my2n_door.api import auth_headers, compact_json
-from my2n_door.transport import StdlibTransport
+from ndoor.api import auth_headers, compact_json
+from ndoor.transport import StdlibTransport
 
 TRACEPARENT_RE = re.compile(rb"traceparent: 00-[0-9a-f]{32}-[0-9a-f]{16}-01\r\n")
 

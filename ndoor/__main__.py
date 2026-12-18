@@ -1,4 +1,4 @@
-"""Allow running the CLI with ``python -m my2n_door``."""
+"""Allow running the CLI with ``python -m ndoor``."""
 
 from __future__ import annotations
 

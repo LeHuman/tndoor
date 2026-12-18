@@ -34,19 +34,22 @@ implemented in this repository yet.
 - Interactive prompts must hide the password.
 - Credential files support JSON (`email`, `password`, optional `device`,
   `switch`, `base_url`) or `key=value` lines. Default paths are
-  `%APPDATA%\my2n-door\credentials.json` on Windows and
-  `${XDG_CONFIG_HOME:-~/.config}/my2n-door/credentials.json` on Linux.
+  `%APPDATA%\2ndoor\credentials.json` on Windows and
+  `${XDG_CONFIG_HOME:-~/.config}/2ndoor/credentials.json` on Linux.
 - POSIX credential files are written with mode `0600`; group/other-readable
-  files produce a warning.
+  files produce a warning. Reads fall back to the pre-rename `my2n-door`
+  default directory when the new `2ndoor` file is absent; `forget` removes both.
 - Windows uses Credential Manager (`CredWriteW`/`CredReadW`/`CredDeleteW`,
-  generic target `my2n-door:credentials`) through `ctypes`, with no admin
+  generic target `2ndoor:credentials`) through `ctypes`, with no admin
   requirement.
 - Linux tries Secret Service (PyGObject `Secret` only when a default collection
   exists and is unlocked; otherwise `secret-tool` when installed), then the
-  kernel user keyring (`keyctl` description `my2n-door:credentials`).
+  kernel user keyring (`keyctl` description `2ndoor:credentials`).
 - `keyctl` is not reboot-persistent. `setup --store auto` requires a persistent
   vault and falls back to the file when only keyctl is available; explicit
   `--store vault` may use keyctl with a reboot warning.
+- Backends also read and delete pre-rename `my2n-door` vault identifiers so
+  existing installations keep working; new writes use `2ndoor` identifiers.
 - `keyring` is not a dependency and should not be added.
 
 ## HTTP/request requirements

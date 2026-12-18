@@ -1,4 +1,4 @@
-"""Command-line interface for my2n-door."""
+"""Command-line interface for 2ndoor."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .credentials import (
     default_file_path,
     delete_file_credentials,
     delete_vault,
+    legacy_default_file_path,
     load_credentials,
     resolve_base_url,
     write_file_credentials,
@@ -49,7 +50,7 @@ def _report_stored_vault(backend: VaultBackend) -> None:
     if not backend.persistent:
         print(
             "Note: the Linux kernel keyring is cleared on reboot; "
-            "use `my2n-door setup --store file` if you want it to survive reboots.",
+            "use `2ndoor setup --store file` if you want it to survive reboots.",
             file=sys.stderr,
         )
 
@@ -183,7 +184,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     if selected:
         print(f"Default device: {selected.name or selected.id} (id {selected.id}), switch {switch}.")
     elif verified:
-        print("Tip: run `my2n-door list`, then `my2n-door --device <id>` or `my2n-door setup --device <id>`.")
+        print("Tip: run `2ndoor list`, then `2ndoor --device <id>` or `2ndoor setup --device <id>`.")
 
 
 def cmd_forget(args: argparse.Namespace) -> None:
@@ -195,9 +196,13 @@ def cmd_forget(args: argparse.Namespace) -> None:
         deleted.extend(labels)
         errors.extend(vault_errors)
     if args.source in ("all", "file"):
-        path = Path(args.file).expanduser() if args.file else default_file_path()
-        if delete_file_credentials(path):
-            deleted.append(f"file {path}")
+        if args.file:
+            paths = [Path(args.file).expanduser()]
+        else:
+            paths = list(dict.fromkeys([default_file_path(), legacy_default_file_path()]))
+        for path in paths:
+            if delete_file_credentials(path):
+                deleted.append(f"file {path}")
     if deleted:
         print("Removed My2N credentials from: " + ", ".join(deleted) + ".")
     else:
@@ -233,19 +238,19 @@ def _add_credential_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line argument parser."""
     parser = argparse.ArgumentParser(
-        prog="my2n-door",
+        prog="2ndoor",
         description="Open a My2N-connected door via the My2N cloud API (no call needed).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  my2n-door                     Open the default door using auto credentials\n"
-            "  my2n-door --device 123456     Open a specific door device id\n"
-            "  my2n-door list                List door devices and switches on the account\n"
-            "  my2n-door setup               Store credentials + default door device\n"
-            "  my2n-door setup --store file  Store credentials in ~/.config/my2n-door/\n"
-            "  my2n-door --source prompt     Ask for email/password this run\n"
-            "  my2n-door --source file --file ~/my2n.json\n"
-            "  my2n-door forget              Remove stored credentials\n"
+            "  2ndoor                       Open the default door using auto credentials\n"
+            "  2ndoor --device 123456       Open a specific door device id\n"
+            "  2ndoor list                  List door devices and switches on the account\n"
+            "  2ndoor setup                 Store credentials + default door device\n"
+            "  2ndoor setup --store file    Store credentials in ~/.config/2ndoor/\n"
+            "  2ndoor --source prompt       Ask for email/password this run\n"
+            "  2ndoor --source file --file ~/2ndoor.json\n"
+            "  2ndoor forget                Remove stored credentials\n"
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")

@@ -7,10 +7,10 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-from my2n_door import __version__
-from my2n_door.cli import _resolve_source, build_parser, cmd_open, main
-from my2n_door.errors import CredentialError
-from my2n_door.models import AccessDevice, Credentials, DeviceCredentials, DoorSwitch, MobileDevice
+from ndoor import __version__
+from ndoor.cli import _resolve_source, build_parser, cmd_open, main
+from ndoor.errors import CredentialError
+from ndoor.models import AccessDevice, Credentials, DeviceCredentials, DoorSwitch, MobileDevice
 
 
 class ParserTests(unittest.TestCase):
@@ -94,8 +94,8 @@ class CommandTests(unittest.TestCase):
         args = parser.parse_args(["open"])
         api = FakeApi("https://my2n.com/")
         creds = Credentials(email="user@example.com", password="pw", device="123")
-        with patch("my2n_door.cli.load_credentials", return_value=(creds, "test")), patch(
-            "my2n_door.cli.My2nApi", return_value=api
+        with patch("ndoor.cli.load_credentials", return_value=(creds, "test")), patch(
+            "ndoor.cli.My2nApi", return_value=api
         ):
             buffer = io.StringIO()
             with redirect_stdout(buffer):
@@ -105,7 +105,7 @@ class CommandTests(unittest.TestCase):
 
     def test_credential_error_exit_code(self) -> None:
         err = io.StringIO()
-        with patch("my2n_door.cli.load_credentials", side_effect=CredentialError("no creds")), redirect_stderr(err):
+        with patch("ndoor.cli.load_credentials", side_effect=CredentialError("no creds")), redirect_stderr(err):
             status = main(["open"])
         self.assertEqual(status, 1)
         self.assertIn("error: no creds", err.getvalue())

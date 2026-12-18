@@ -1,17 +1,19 @@
-# Agent guide for my2n-door
+# Agent guide for 2ndoor
 
-This directory is the entry point for future agents working on `my2n-door`.
+This directory is the entry point for future agents working on `2ndoor`.
 Read this file first, then the topic files listed below.
 
 ## Project summary
 
-`my2n-door` is a pure-Python, standard-library-only CLI that opens a
+`2ndoor` is a pure-Python, standard-library-only CLI that opens a
 My2N-connected door through the My2N cloud API. It replays the relevant HTTP
 requests of the My2N Android app (version 5.3.1) instead of placing a call.
 
-The repository is a Python package with a `pyproject.toml`, a console script
-`my2n-door`, and tests under `tests/`. The previous single-file script and
-platform launcher shims were intentionally removed during the release cleanup.
+The distribution and console script are named `2ndoor`; the import package is
+`ndoor` because Python module identifiers cannot start with a digit. The
+repository has a `pyproject.toml`, tests under `tests/`, and no shell launchers.
+The previous single-file script and platform launcher shims were intentionally
+removed during the release cleanup.
 
 ## Files in this directory
 
@@ -23,9 +25,9 @@ platform launcher shims were intentionally removed during the release cleanup.
 ## Repository map
 
 ```text
-my2n_door/
+ndoor/
 ├── __init__.py        package metadata and version
-├── __main__.py        ``python -m my2n_door`` entry point
+├── __main__.py        ``python -m ndoor`` entry point
 ├── api.py             My2N API client and response parsing
 ├── cli.py             argparse commands: open, list, setup, forget
 ├── constants.py       endpoints, headers, vault identifiers, defaults
@@ -44,8 +46,8 @@ tests/                 unittest suite using fake transports and temp files
 Run the CLI from a checkout without installing:
 
 ```sh
-python -m my2n_door --help
-python -m my2n_door list --source file --file <path>
+python -m ndoor --help
+python -m ndoor list --source file --file <path>
 ```
 
 Install the console script locally:

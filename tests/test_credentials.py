@@ -12,10 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from my2n_door import credentials as creds_mod
-from my2n_door.credentials import (
+from ndoor import credentials as creds_mod
+from ndoor.credentials import (
     credentials_from_dict,
+    default_file_path,
     delete_file_credentials,
+    legacy_default_file_path,
     load_credentials,
     parse_credentials_text,
     read_file_credentials,
@@ -24,9 +26,9 @@ from my2n_door.credentials import (
     write_file_credentials,
     write_vault,
 )
-from my2n_door.errors import CredentialError, VaultError
-from my2n_door.models import Credentials
-from my2n_door.vaults import VaultBackend
+from ndoor.errors import CredentialError, VaultError
+from ndoor.models import Credentials
+from ndoor.vaults import VaultBackend
 
 
 class CredentialParsingTests(unittest.TestCase):
@@ -142,7 +144,7 @@ class CredentialSourceTests(unittest.TestCase):
 
     def test_prompt_source(self) -> None:
         with patch("builtins.input", return_value="user@example.com"), patch(
-            "my2n_door.credentials.getpass.getpass", return_value="pw"
+            "ndoor.credentials.getpass.getpass", return_value="pw"
         ):
             creds, label = load_credentials("prompt", None)
         self.assertEqual(creds, Credentials(email="user@example.com", password="pw"))
@@ -160,9 +162,29 @@ class CredentialSourceTests(unittest.TestCase):
     def test_auto_errors_when_non_interactive_and_empty(self) -> None:
         with patch.object(creds_mod, "read_vault", return_value=(None, None, [])), patch.object(
             creds_mod, "default_file_path", return_value=self.path
+        ), patch.object(
+            creds_mod, "legacy_default_file_path", return_value=self.path.with_name("absent.json")
         ), patch.object(sys, "stdin", io.StringIO("")):
             with self.assertRaisesRegex(CredentialError, "no My2N credentials found"):
                 load_credentials("auto", None)
+
+    def test_default_paths_use_2ndoor_and_legacy_dir(self) -> None:
+        env_name = "APPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"
+        with patch.dict(os.environ, {env_name: self.tempdir.name}):
+            self.assertEqual(default_file_path(), Path(self.tempdir.name) / "2ndoor" / "credentials.json")
+            self.assertEqual(
+                legacy_default_file_path(), Path(self.tempdir.name) / "my2n-door" / "credentials.json"
+            )
+
+    def test_auto_reads_legacy_default_file(self) -> None:
+        legacy = Path(self.tempdir.name) / "my2n-door" / "credentials.json"
+        write_file_credentials(legacy, Credentials(email="user@example.com", password="pw"))
+        with patch.object(creds_mod, "read_vault", return_value=(None, None, [])), patch.object(
+            creds_mod, "default_file_path", return_value=self.path
+        ), patch.object(creds_mod, "legacy_default_file_path", return_value=legacy):
+            creds, label = load_credentials("auto", None)
+        self.assertEqual(creds.email, "user@example.com")
+        self.assertEqual(label, f"file {legacy}")
 
 
 class FakeVault(VaultBackend):

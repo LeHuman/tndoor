@@ -1,7 +1,9 @@
 """OS credential vault backends for Windows and Linux.
 
 Backends store an opaque UTF-8 payload (JSON produced by
-:mod:`my2n_door.credentials`) and never log or print secret values.
+:mod:`ndoor.credentials`) and never log or print secret values. Each backend
+reads and deletes both the current ``2ndoor`` identifiers and the legacy
+``my2n-door`` identifiers so existing installs keep working after the rename.
 """
 
 from __future__ import annotations
@@ -14,10 +16,15 @@ import subprocess
 import sys
 from abc import ABC, abstractmethod
 from functools import lru_cache
-from typing import Any
+from typing import Any, Sequence
 
 from .constants import (
     KEYCTL_DESC,
+    LEGACY_KEYCTL_DESC,
+    LEGACY_LIBSECRET_SCHEMA,
+    LEGACY_VAULT_SERVICE,
+    LEGACY_WINDOWS_TARGET,
+    LIBSECRET_SCHEMA,
     VAULT_ACCOUNT,
     VAULT_LABEL,
     VAULT_SERVICE,
@@ -92,8 +99,13 @@ class WindowsCredentialVault(VaultBackend):
     label = "Windows Credential Manager"
     persistent = True
 
-    def __init__(self, target: str = WINDOWS_TARGET) -> None:
+    def __init__(
+        self,
+        target: str = WINDOWS_TARGET,
+        legacy_targets: Sequence[str] = (),
+    ) -> None:
         self.target = target
+        self.legacy_targets = tuple(legacy_targets)
 
     def _api(self) -> tuple[Any, type[Any]]:
         if os.name != "nt":
@@ -103,10 +115,10 @@ class WindowsCredentialVault(VaultBackend):
         except Exception as exc:
             raise VaultUnavailable(f"cannot load Windows Credential Manager API: {exc}") from None
 
-    def read(self) -> str | None:
+    def _read_target(self, target: str) -> str | None:
         advapi32, credential_type = self._api()
         pcred = ctypes.POINTER(credential_type)()
-        if not advapi32.CredReadW(self.target, 1, 0, ctypes.byref(pcred)):
+        if not advapi32.CredReadW(target, 1, 0, ctypes.byref(pcred)):
             err = ctypes.get_last_error()
             if err == 1168:  # ERROR_NOT_FOUND
                 return None
@@ -124,6 +136,16 @@ class WindowsCredentialVault(VaultBackend):
         finally:
             advapi32.CredFree(ctypes.cast(pcred, ctypes.c_void_p))
 
+    def read(self) -> str | None:
+        value = self._read_target(self.target)
+        if value is not None:
+            return value
+        for legacy in self.legacy_targets:
+            value = self._read_target(legacy)
+            if value is not None:
+                return value
+        return None
+
     def write(self, payload: str) -> None:
         advapi32, credential_type = self._api()
         data = payload.encode("utf-16-le")
@@ -139,19 +161,26 @@ class WindowsCredentialVault(VaultBackend):
         cred.AttributeCount = 0
         cred.Attributes = None
         cred.TargetAlias = None
-        cred.UserName = "my2n-door"
+        cred.UserName = "2ndoor"
         if not advapi32.CredWriteW(ctypes.byref(cred), 0):
             err = ctypes.get_last_error()
             raise VaultError(f"CredWriteW failed: {ctypes.FormatError(err).strip()} (error {err})")
 
-    def delete(self) -> bool:
+    def _delete_target(self, target: str) -> bool:
         advapi32, _ = self._api()
-        if not advapi32.CredDeleteW(self.target, 1, 0):
+        if not advapi32.CredDeleteW(target, 1, 0):
             err = ctypes.get_last_error()
             if err == 1168:  # ERROR_NOT_FOUND
                 return False
             raise VaultError(f"CredDeleteW failed: {ctypes.FormatError(err).strip()} (error {err})")
         return True
+
+    def delete(self) -> bool:
+        deleted = self._delete_target(self.target)
+        for legacy in self.legacy_targets:
+            if self._delete_target(legacy):
+                deleted = True
+        return deleted
 
 
 def _load_secret_gi() -> Any | None:
@@ -176,8 +205,10 @@ class LibsecretVault(VaultBackend):
         self._mode: str | None = None
         self._Secret: Any = None
         self._schema: Any = None
+        self._legacy_schema: Any = None
         self._collection_path: str | None = None
         self._attrs = {"service": VAULT_SERVICE, "account": VAULT_ACCOUNT}
+        self._legacy_attrs = {"service": LEGACY_VAULT_SERVICE, "account": VAULT_ACCOUNT}
         self._tool: str | None = None
 
     @property
@@ -208,13 +239,13 @@ class LibsecretVault(VaultBackend):
             if collection.get_locked():
                 raise VaultUnavailable("default keyring collection is locked")
             self._Secret = secret
-            self._schema = secret.Schema.new(
-                "com.my2n-door.credentials",
-                secret.SchemaFlags.NONE,
-                {
-                    "service": secret.SchemaAttributeType.STRING,
-                    "account": secret.SchemaAttributeType.STRING,
-                },
+            attribute_types = {
+                "service": secret.SchemaAttributeType.STRING,
+                "account": secret.SchemaAttributeType.STRING,
+            }
+            self._schema = secret.Schema.new(LIBSECRET_SCHEMA, secret.SchemaFlags.NONE, dict(attribute_types))
+            self._legacy_schema = secret.Schema.new(
+                LEGACY_LIBSECRET_SCHEMA, secret.SchemaFlags.NONE, dict(attribute_types)
             )
             self._collection_path = collection.get_object_path()
             self._mode = "gi"
@@ -242,15 +273,8 @@ class LibsecretVault(VaultBackend):
         except OSError as exc:
             raise VaultUnavailable(f"secret-tool failed to run: {exc}") from None
 
-    def read(self) -> str | None:
-        self._load()
-        if self._mode == "gi":
-            try:
-                value = self._Secret.password_lookup_sync(self._schema, self._attrs, None)
-            except Exception as exc:
-                raise VaultError(f"libsecret lookup failed: {exc}") from None
-            return value if value else None
-        proc = self._run_tool(["lookup", "service", VAULT_SERVICE, "account", VAULT_ACCOUNT])
+    def _lookup_tool(self, service: str) -> str | None:
+        proc = self._run_tool(["lookup", "service", service, "account", VAULT_ACCOUNT])
         if proc.returncode == 0:
             value = proc.stdout.rstrip("\r\n")
             return value if value else None
@@ -259,6 +283,23 @@ class LibsecretVault(VaultBackend):
         if proc.returncode == 1 and (not stderr or "not find" in lowered or "not found" in lowered):
             return None
         raise VaultUnavailable(stderr or f"secret-tool lookup failed with exit code {proc.returncode}")
+
+    def read(self) -> str | None:
+        self._load()
+        if self._mode == "gi":
+            try:
+                value = self._Secret.password_lookup_sync(self._schema, self._attrs, None)
+                if value:
+                    return value
+                if self._legacy_schema is not None:
+                    value = self._Secret.password_lookup_sync(self._legacy_schema, self._legacy_attrs, None)
+            except Exception as exc:
+                raise VaultError(f"libsecret lookup failed: {exc}") from None
+            return value if value else None
+        value = self._lookup_tool(VAULT_SERVICE)
+        if value is None and LEGACY_VAULT_SERVICE != VAULT_SERVICE:
+            value = self._lookup_tool(LEGACY_VAULT_SERVICE)
+        return value
 
     def write(self, payload: str) -> None:
         self._load()
@@ -289,23 +330,37 @@ class LibsecretVault(VaultBackend):
     def delete(self) -> bool:
         self._load()
         if self._mode == "gi":
-            try:
-                existing = self._Secret.password_lookup_sync(self._schema, self._attrs, None)
-                if not existing:
-                    return False
-                ok = self._Secret.password_clear_sync(self._schema, self._attrs, None)
-            except Exception as exc:
-                raise VaultError(f"libsecret clear failed: {exc}") from None
-            if not ok:
-                raise VaultError("libsecret clear returned false")
-            return True
-        proc = self._run_tool(["lookup", "service", VAULT_SERVICE, "account", VAULT_ACCOUNT])
-        if proc.returncode != 0:
-            return False
-        proc = self._run_tool(["clear", "service", VAULT_SERVICE, "account", VAULT_ACCOUNT])
-        if proc.returncode != 0:
-            raise VaultUnavailable(proc.stderr.strip() or f"secret-tool clear failed with exit code {proc.returncode}")
-        return True
+            removed = False
+            pairs = [(self._schema, self._attrs)]
+            if self._legacy_schema is not None:
+                pairs.append((self._legacy_schema, self._legacy_attrs))
+            for schema, attrs in pairs:
+                try:
+                    existing = self._Secret.password_lookup_sync(schema, attrs, None)
+                    if not existing:
+                        continue
+                    ok = self._Secret.password_clear_sync(schema, attrs, None)
+                except Exception as exc:
+                    raise VaultError(f"libsecret clear failed: {exc}") from None
+                if not ok:
+                    raise VaultError("libsecret clear returned false")
+                removed = True
+            return removed
+        removed = False
+        services = [VAULT_SERVICE]
+        if LEGACY_VAULT_SERVICE != VAULT_SERVICE:
+            services.append(LEGACY_VAULT_SERVICE)
+        for service in services:
+            proc = self._run_tool(["lookup", "service", service, "account", VAULT_ACCOUNT])
+            if proc.returncode != 0:
+                continue
+            proc = self._run_tool(["clear", "service", service, "account", VAULT_ACCOUNT])
+            if proc.returncode != 0:
+                raise VaultUnavailable(
+                    proc.stderr.strip() or f"secret-tool clear failed with exit code {proc.returncode}"
+                )
+            removed = True
+        return removed
 
 
 class KeyctlVault(VaultBackend):
@@ -314,8 +369,9 @@ class KeyctlVault(VaultBackend):
     label = "Linux kernel keyring (keyctl)"
     persistent = False
 
-    def __init__(self, desc: str = KEYCTL_DESC) -> None:
+    def __init__(self, desc: str = KEYCTL_DESC, legacy_descs: Sequence[str] = ()) -> None:
         self.desc = desc
+        self.legacy_descs = tuple(legacy_descs)
         self._tool: str | None = None
 
     def _load(self) -> None:
@@ -348,8 +404,9 @@ class KeyctlVault(VaultBackend):
         except OSError as exc:
             raise VaultUnavailable(f"keyctl failed to run: {exc}") from None
 
-    def _search_id(self) -> str | None:
-        proc = self._run(["search", "@u", "user", self.desc])
+    def _search_id(self, desc: str | None = None) -> str | None:
+        target_desc = self.desc if desc is None else desc
+        proc = self._run(["search", "@u", "user", target_desc])
         if proc.returncode != 0:
             return None
         match = re.search(r"\b(\d+)\b", proc.stdout)
@@ -357,18 +414,21 @@ class KeyctlVault(VaultBackend):
 
     def read(self) -> str | None:
         self._load()
-        key_id = self._search_id()
-        if key_id is None:
-            return None
-        proc = self._run(["pipe", key_id])
-        if proc.returncode != 0:
-            raise VaultError(proc.stderr.strip() or "keyctl pipe failed")
-        return proc.stdout
+        for desc in (self.desc, *self.legacy_descs):
+            key_id = self._search_id(desc)
+            if key_id is None:
+                continue
+            proc = self._run(["pipe", key_id])
+            if proc.returncode != 0:
+                raise VaultError(proc.stderr.strip() or "keyctl pipe failed")
+            return proc.stdout
+        return None
 
-    def _delete_all(self) -> int:
+    def _delete_all(self, desc: str | None = None) -> int:
+        target_desc = self.desc if desc is None else desc
         removed = 0
         for _ in range(100):
-            key_id = self._search_id()
+            key_id = self._search_id(target_desc)
             if key_id is None:
                 return removed
             proc = self._run(["unlink", key_id, "@u"])
@@ -379,20 +439,24 @@ class KeyctlVault(VaultBackend):
 
     def write(self, payload: str) -> None:
         self._load()
-        self._delete_all()
+        for desc in (self.desc, *self.legacy_descs):
+            self._delete_all(desc)
         proc = self._run(["padd", "user", self.desc, "@u"], input_text=payload)
         if proc.returncode != 0:
             raise VaultUnavailable(proc.stderr.strip() or f"keyctl padd failed with exit code {proc.returncode}")
 
     def delete(self) -> bool:
         self._load()
-        return self._delete_all() > 0
+        removed = 0
+        for desc in (self.desc, *self.legacy_descs):
+            removed += self._delete_all(desc)
+        return removed > 0
 
 
 def get_vault_backends() -> list[VaultBackend]:
     """Return the vault backends to try, in priority order, for this platform."""
     if os.name == "nt":
-        return [WindowsCredentialVault()]
+        return [WindowsCredentialVault(WINDOWS_TARGET, (LEGACY_WINDOWS_TARGET,))]
     if sys.platform.startswith("linux"):
-        return [LibsecretVault(), KeyctlVault()]
+        return [LibsecretVault(), KeyctlVault(KEYCTL_DESC, (LEGACY_KEYCTL_DESC,))]
     return []

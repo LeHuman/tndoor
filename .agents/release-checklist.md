@@ -3,7 +3,7 @@
 Use this before tagging or publishing a release. Do not push or tag unless the
 user asks.
 
-1. Update the version in both `my2n_door/__init__.py` and `pyproject.toml`.
+1. Update the version in both `ndoor/__init__.py` and `pyproject.toml`.
 2. Run the test suite from a clean checkout:
 
    ```sh
@@ -13,8 +13,8 @@ user asks.
 3. Verify both invocation paths:
 
    ```sh
-   python -m my2n_door --version
-   python -m my2n_door --help
+   python -m ndoor --version
+   python -m ndoor --help
    ```
 
 4. Verify packaging in a throwaway virtual environment:
@@ -22,11 +22,11 @@ user asks.
    ```sh
    python -m venv .work/venv-release
    .work/venv-release/bin/python -m pip install .
-   .work/venv-release/bin/my2n-door --version
+   .work/venv-release/bin/2ndoor --version
    ```
 
    On Windows use `.work\venv-release\Scripts\python.exe` and
-   `.work\venv-release\Scripts\my2n-door.exe`.
+   `.work\venv-release\Scripts\2ndoor.exe`.
 
 5. Check the working tree and whitespace:
 

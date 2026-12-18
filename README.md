@@ -1,6 +1,6 @@
-# my2n-door
+# 2ndoor
 
-<!-- TITLE: my2n-door -->
+<!-- TITLE: 2ndoor -->
 <!-- KEYWORDS: My2N, 2N, intercom, door access, CLI, smart home -->
 <!-- LANGUAGES: Python -->
 
@@ -12,7 +12,7 @@
 ## About
 
 <!-- DESCRIPTION START -->
-my2n-door is a dependency-free Python command-line tool for opening a My2N-connected door through the My2N cloud API without placing a call. It lists the door devices and switches available to an account, stores credentials in an OS vault or a local file, and replays the same HTTP requests used by the My2N Android app for login, device discovery, phonebook lookup, and door opening.
+2ndoor is a dependency-free Python command-line tool for opening a My2N-connected door through the My2N cloud API without placing a call. It lists the door devices and switches available to an account, stores credentials in an OS vault or a local file, and replays the same HTTP requests used by the My2N Android app for login, device discovery, phonebook lookup, and door opening.
 <!-- DESCRIPTION END -->
 
 ### Why
@@ -40,7 +40,7 @@ The My2N mobile app normally requires navigating a call or unlock flow to open a
 
 ## Installation
 
-Install the package to get the `my2n-door` command:
+Install the package to get the `2ndoor` command (the import package is `ndoor`, since Python module names cannot start with a digit):
 
 ```sh
 python -m pip install .
@@ -57,26 +57,26 @@ python -m pip install .
 Or run directly from a checkout without installing:
 
 ```sh
-python -m my2n_door --help
+python -m ndoor --help
 ```
 
 ## Usage
 
-`open` is the default command, so `my2n-door` with no subcommand opens the default door.
+`open` is the default command, so `2ndoor` with no subcommand opens the default door.
 
 ```sh
-my2n-door setup
-my2n-door list
-my2n-door
-my2n-door open --device <device-id> --switch 1
-my2n-door setup --store file
-my2n-door setup --store vault
-my2n-door --source prompt
-my2n-door --source file --file ~/my2n.json
-my2n-door forget
+2ndoor setup
+2ndoor list
+2ndoor
+2ndoor open --device <device-id> --switch 1
+2ndoor setup --store file
+2ndoor setup --store vault
+2ndoor --source prompt
+2ndoor --source file --file ~/2ndoor.json
+2ndoor forget
 ```
 
-Without installation, replace `my2n-door` with `python -m my2n_door`.
+Without installation, replace `2ndoor` with `python -m ndoor`.
 
 ### Commands
 
@@ -101,17 +101,18 @@ Without installation, replace `my2n-door` with `python -m my2n_door`.
 
 By default credentials are stored in the first persistent OS vault that is available; if none is usable, `setup` falls back to a restricted local file.
 
-- Windows: Credential Manager generic credential named `my2n-door:credentials`.
+- Windows: Credential Manager generic credential named `2ndoor:credentials`.
 - Linux: Secret Service default keyring collection through PyGObject or `secret-tool`, then the kernel user keyring (`@u`) through `keyctl`.
 - `setup --store auto` requires a persistent vault and falls back to the credentials file when only the reboot-ephemeral `keyctl` keyring is available.
 - `setup --store vault` may use `keyctl` with a warning that the keyring is cleared on reboot.
+- Entries created by the earlier `my2n-door` name are still read and removed for compatibility; new entries use the `2ndoor` names above.
 
 ### Credentials file
 
 Default paths:
 
-- Windows: `%APPDATA%\my2n-door\credentials.json`
-- Linux: `${XDG_CONFIG_HOME:-~/.config}/my2n-door/credentials.json`
+- Windows: `%APPDATA%\2ndoor\credentials.json`
+- Linux: `${XDG_CONFIG_HOME:-~/.config}/2ndoor/credentials.json`
 
 JSON format:
 
@@ -125,14 +126,14 @@ JSON format:
 }
 ```
 
-`device`, `switch`, and `base_url` are optional. The `device` value is the access-device ID shown by `my2n-door list`. Simple `email=` and `password=` lines are also accepted. On POSIX systems the file is written with mode `0600`, and the CLI warns if an existing file is accessible by group or others.
+`device`, `switch`, and `base_url` are optional. The `device` value is the access-device ID shown by `2ndoor list`. Simple `email=` and `password=` lines are also accepted. On POSIX systems the file is written with mode `0600`, and the CLI warns if an existing file is accessible by group or others.
 
 ## Security
 
 - This project uses an unofficial, undocumented My2N cloud API modeled on the My2N Android app (version 5.3.1). Endpoints, payloads, and behavior may change without notice.
 - Only use this tool with doors and accounts you own or are authorized to open.
 - The CLI does not print or log passwords or access tokens. Credentials are sent only to the configured My2N API endpoint (through the environment-configured proxy, if any).
-- Prefer an OS credential vault over a plaintext file. Use `my2n-door forget` to remove stored credentials.
+- Prefer an OS credential vault over a plaintext file. Use `2ndoor forget` to remove stored credentials.
 - On Linux, the kernel keyring backend is cleared on reboot; use a persistent Secret Service collection or the `0600` file if credentials must survive a reboot.
 
 ## Development
@@ -143,7 +144,7 @@ Run the test suite with the standard library:
 python -m unittest discover -s tests -v
 ```
 
-The package lives in `my2n_door/`; tests live in `tests/`.
+The package lives in `ndoor/`; tests live in `tests/`.
 
 ## License
 
