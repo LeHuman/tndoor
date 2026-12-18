@@ -1,8 +1,8 @@
-# TNDoor
-
 <!-- TITLE: TNDoor -->
 <!-- KEYWORDS: TNDoor, tandoor, My2N, 2N, intercom, door access, CLI, smart home -->
 <!-- LANGUAGES: Python -->
+
+# TNDoor
 
 ## Status
 
