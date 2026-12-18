@@ -1,0 +1,182 @@
+# Design decisions and findings
+
+This file records decisions made while reverse-engineering the My2N Android app
+(version 5.3.1, versionCode 22236) and while turning the result into a release
+project. Keep it updated when behavior or architecture changes.
+
+## D1. Use the legacy mobile auth endpoint
+
+`POST middleware/api/mobile/v1/auth` with compact JSON
+`{"username": email, "password": password}` in that field order, UTF-8, media
+type `application/json; charset=UTF-8`, and no Authorization header. The
+response field is `accessToken`.
+
+The app also contains an Ory/OAuth2 flow (`self-service/login`,
+`self-service/login/api`, `oauth2/token`, `sessions/whoami`) and a
+`users/lookup` endpoint. Those were inspected and not adopted: the legacy mobile
+endpoint is the one used by the app's password login path, accepts the request
+shape, and returns the token needed for the mobile device list. A non-existent
+email on `users/lookup` returned 404; no Ory flow is needed for this CLI.
+
+## D2. Token header selection
+
+For regular tokens, send lowercase `x-api-key: <token>`. If the token starts
+with `ory_`, send `Authorization: Bearer <token>`. Both the mobile device list
+and mvsdk endpoints use the same rule in the app (`yc8.c` / token wrapper).
+
+## D3. Mobile devices vs. door access devices
+
+The API exposes two different device identities and they must not be confused:
+
+1. `GET middleware/api/mobile/v1/users/current/devices?limit=1000&offset=0`
+   returns account mobile/video devices. Each entry has `id`, `name`, `type`,
+   `services`, `site`; `services.CREDENTIALS` contains `{id, password}`. Those
+   credentials are the Basic-auth credentials for the mvsdk endpoints.
+2. `GET middleware/api/mvsdk/v1/phonebook-with-device-list` (Basic auth from
+   the above credentials) returns access devices (doors/intercoms) with their
+   own `deviceId`, `name`, `switches` (`index`, `name`, optional `dtmfCode`),
+   `features`, `deviceType`, and `deviceGroup`. `UNLOCK_OVER_API` in `features`
+   marks API-openable doors.
+
+The app's open-door handler passes the access-device `deviceId` from the
+phonebook, not the mobile API device `id`.
+
+**Important pitfall:** Sending the mobile API device ID to `open-door` produces
+`HTTP 500` with a gateway wrapper `{"code":"ER05","message":"{\"detail\":null,
+\"errorCode\":null,\"message\":null,\"uuid\":\"...\"}"}`. Sending the phonebook
+access-device ID with a valid switch index returns `HTTP 204`. This was the root
+cause of the original open-door failure; the CLI now resolves the phonebook
+before opening and uses its `deviceId`.
+
+## D4. Switch selection
+
+Switch indexes come from the access device's `switches` array in the phonebook
+(commonly `1`, `2`, etc.). The CLI:
+
+- validates `--switch` against the advertised indexes when metadata exists;
+- uses stored `switch` from credentials when present;
+- otherwise uses `1` if offered, or the lowest advertised index;
+- rejects unknown indexes with a message listing available switches.
+
+## D5. Exact wire format
+
+The app uses OkHttp 4.12.0 over HTTP/1.1/2. The stdlib transport emulates its
+HTTP/1.1 wire layout closely enough that the real endpoint accepts requests:
+
+- Retrofit `@Header` values come first (`Authorization` or `x-api-key`).
+- OkHttp `BridgeInterceptor` then appends `Content-Type:
+  application/json; charset=UTF-8` and `Content-Length` for bodies (because
+  `Request.Builder.header()` removes and re-appends).
+- Then `Host`, `Connection: Keep-Alive`, `Accept-Encoding: gzip`,
+  `User-Agent: okhttp/4.12.0`.
+- The app's `el4.a` builder adds a network interceptor that appends a fresh W3C
+  `traceparent: 00-<32 hex>-<16 hex>-01`; the CLI does the same.
+- No `Accept` header is added.
+- Basic auth is `Basic base64(ISO-8859-1(credId + ":" + credPassword))`.
+- gzip responses are decoded; redirect handling follows OkHttp semantics
+  (301/302/303 switch non-GET/HEAD to GET and strip body headers; Authorization
+  is dropped if the origin changes; 307/308 preserve the method and body).
+
+Header order and `traceparent` were not the cause of the original 500; they
+were aligned anyway to satisfy the "mimic the app's request" requirement.
+
+## D6. Base URL normalization
+
+Mirror the app's `it9.a` normalizer with case-sensitive prefix checks:
+
+- if not starting with `https://`: replace a leading `http://` with `https://`,
+  otherwise prepend `https://`;
+- append `/` if missing;
+- remove `middleware/api/hipmo/` and `middleware/api/hipmc/v1/`.
+
+Default base URL: `https://my2n.com/`. Override with `--base-url` or stored
+`base_url`.
+
+## D7. Error mapping
+
+- Login: 401 -> invalid email or password; 403 -> account rejected.
+- Device list: 401/403 -> token rejected; other non-2xx -> HTTP status + detail.
+- Phonebook: 401 -> device credentials rejected; other non-2xx -> status +
+  detail.
+- Open-door: any 2xx = success; 403 `errorCode` `IV78` = not authorized; 403
+  `IV79` = switch not supported; 401 = device credentials rejected; 500/503 =
+  temporary unavailability; 504 = timeout.
+- The gateway may wrap an upstream error as `{"code":"ER05","message":"<json>"}`.
+  `error_detail()` unwraps nested JSON `message` strings so users see `ER05`
+  rather than escaped JSON. `extract_error_code()` also checks nested messages.
+- Client/network errors are mapped to readable `ApiError` messages. Passwords
+  and tokens are never included in errors.
+
+## D8. Credential storage and vault chain
+
+- Windows: `WindowsCredentialVault` uses `ctypes` calls to `advapi32`
+  (`CredWriteW`/`CredReadW`/`CredDeleteW`) with generic target
+  `my2n-door:credentials`, `CRED_PERSIST_LOCAL_MACHINE`. No admin rights.
+- Linux: `LibsecretVault` first tries PyGObject's `Secret` only when a default
+  collection exists and is unlocked; if GI bindings are unavailable it uses
+  `secret-tool` when installed (with timeouts, because a missing collection can
+  leave `secret-tool` waiting on a prompt). Then `KeyctlVault` uses
+  `keyctl` user keyring `@u` with description `my2n-door:credentials`.
+- `keyctl` is cleared on reboot. `setup --store auto` requires a persistent
+  backend and falls back to a mode-`0600` credentials file; explicit
+  `--store vault` may use keyctl with a reboot warning.
+- File format: JSON (`email`, `password`, optional `device`, `switch`,
+  `base_url`) or `email=`/`password=` lines. Default paths:
+  `%APPDATA%\my2n-door\credentials.json` and
+  `${XDG_CONFIG_HOME:-~/.config}/my2n-door/credentials.json`. POSIX files are
+  atomic-written with mode `0600`; group/other-readable files warn.
+- `auto` credential reading order: OS vault -> file -> interactive prompt if
+  stdin is a TTY; otherwise a clear error.
+- `keyring` package is intentionally not a dependency.
+
+## D9. CLI design
+
+- `open` is the default command (`my2n-door` == `my2n-door open`).
+- Commands: `open`, `list`, `setup`, `forget`.
+- Stored `device` now holds the access-device ID from the phonebook. Older
+  credential stores that still hold the mobile API device ID remain supported:
+  `resolve_target()` accepts a unique `mobile_id` match as a legacy fallback.
+- `setup` verifies login and resolves the default door unless `--no-verify` is
+  used. `forget` removes from every accessible vault backend and the default
+  file (or a custom `--file`).
+
+## D10. Release packaging and refactor
+
+- Replaced the single root script and shell/`.cmd` launchers with a pure
+  Python package `my2n_door/` and `pyproject.toml`.
+- Runtime target: Python >= 3.10, standard library only.
+- Console script: `my2n-door = "my2n_door.cli:main"`. Also runnable as
+  `python -m my2n_door`.
+- Added `README.md` with reposcrape metadata, `LICENSE` (MIT, attributed to
+  "my2n-door contributors"), `tests/` using stdlib `unittest`, CI workflow, and
+  this `.agents/` context folder.
+- Tests use fake transports and temporary files; they never touch real
+  credential vault entries or the network.
+- Split modules by responsibility: `transport.py` (wire/HTTP), `api.py`
+  (endpoints/parsing), `credentials.py` (sources/files/vault helpers),
+  `vaults.py` (platform backends), `targets.py` (door resolution/selection),
+  `cli.py` (commands/argparse), `models.py`, `util.py`, `constants.py`,
+  `errors.py`.
+
+## D11. Explored but not needed
+
+- `middleware/api/mvsdk/v1/device` and `/sip-proxy` work with Basic auth but
+  are not needed for opening a door.
+- `middleware/api/mvsdk/v1/call-log` is for call audit submissions, not unlock.
+- `MOBILE_VIDEO.status: NOT_REGISTERED` in the mobile device list is normal when
+  the mobile app's SIP account is not registered; it was not the cause of the
+  unlock failure.
+- The app negotiates HTTP/2 via OkHttp; stdlib HTTP/1.1 succeeds against the
+  same endpoints, so HTTP/2 is not required.
+- Switch `0`, `1`, and `2` all returned 500 while the mobile API device ID was
+  used; once the phonebook access-device ID was used, switch `1` returned 204.
+
+## Open / deferred decisions
+
+- Android widget: not started. A future implementation could invoke the CLI or
+  reuse `My2nApi`, but no design is committed. Decide whether to build a native
+  widget, a shortcut/Tasker integration, or both before coding.
+- Persistent Linux keyring: the CLI supports Secret Service and file fallback,
+  but does not create a keyring collection or install `secret-tool`.
+- Real-device integration tests are intentionally excluded from the repository
+  to avoid storing credentials or account/device metadata.
