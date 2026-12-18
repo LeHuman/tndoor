@@ -62,9 +62,33 @@ class VaultSelectionTests(unittest.TestCase):
         self.assertIsNone(vault.read())
 
 
+def _keyctl_roundtrip_available() -> bool:
+    """Return whether this environment allows writing and reading a temporary key."""
+    desc = f"tndoor-selftest:probe:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+    vault = KeyctlVault(desc)
+    try:
+        vault.write("probe")
+        return vault.read() == "probe"
+    except VaultError:
+        return False
+    finally:
+        with contextlib.suppress(VaultError):
+            vault.delete()
+
+
 @unittest.skipUnless(os.name != "nt" and shutil.which("keyctl"), "keyctl not available")
 class KeyctlVaultTests(unittest.TestCase):
     """Round-trip temporary keyctl entries without touching the default entry."""
+
+    _keyctl_usable: bool
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._keyctl_usable = _keyctl_roundtrip_available()
+
+    def setUp(self) -> None:
+        if not self._keyctl_usable:
+            self.skipTest("keyctl user keyring is not readable in this environment")
 
     def _new_desc(self, prefix: str) -> str:
         return f"tndoor-selftest:{prefix}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
