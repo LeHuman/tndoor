@@ -31,6 +31,11 @@ from tndoor.models import Credentials
 from tndoor.vaults import VaultBackend
 
 
+def _is_windows() -> bool:
+    """Return whether this test process is running on Windows."""
+    return os.name == "nt"
+
+
 class CredentialParsingTests(unittest.TestCase):
     """JSON and key=value credential parsing."""
 
@@ -74,9 +79,8 @@ class CredentialParsingTests(unittest.TestCase):
             {"email": "user@example.com", "password": "secret", "switch": "x"},
         ]
         for bad in bad_inputs:
-            with self.subTest(bad=bad):
-                with self.assertRaises(CredentialError):
-                    credentials_from_dict(bad, "test")
+            with self.subTest(bad=bad), self.assertRaises(CredentialError):
+                credentials_from_dict(bad, "test")
 
     def test_parse_keyvalue(self) -> None:
         creds = parse_credentials_text(
@@ -89,9 +93,8 @@ class CredentialParsingTests(unittest.TestCase):
 
     def test_parse_invalid_text(self) -> None:
         for text in ("", "{not json", "not-a-pair", "email=a\npassword=b\nunknown=c"):
-            with self.subTest(text=text):
-                with self.assertRaises(CredentialError):
-                    parse_credentials_text(text, "test")
+            with self.subTest(text=text), self.assertRaises(CredentialError):
+                parse_credentials_text(text, "test")
 
 
 class CredentialFileTests(unittest.TestCase):
@@ -115,7 +118,7 @@ class CredentialFileTests(unittest.TestCase):
         self.assertEqual(read_file_credentials(self.path), creds)
         data = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(list(data), ["email", "password", "device", "switch", "base_url"])
-        if os.name != "nt":
+        if not _is_windows():
             self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
     def test_delete(self) -> None:
@@ -143,8 +146,9 @@ class CredentialSourceTests(unittest.TestCase):
         self.assertTrue(label.startswith("file "))
 
     def test_prompt_source(self) -> None:
-        with patch("builtins.input", return_value="user@example.com"), patch(
-            "tndoor.credentials.getpass.getpass", return_value="pw"
+        with (
+            patch("builtins.input", return_value="user@example.com"),
+            patch("tndoor.credentials.getpass.getpass", return_value="pw"),
         ):
             creds, label = load_credentials("prompt", None)
         self.assertEqual(creds, Credentials(email="user@example.com", password="pw"))
@@ -152,21 +156,23 @@ class CredentialSourceTests(unittest.TestCase):
 
     def test_auto_reads_file_when_no_vault(self) -> None:
         write_file_credentials(self.path, Credentials(email="user@example.com", password="pw"))
-        with patch.object(creds_mod, "read_vault", return_value=(None, None, [])), patch.object(
-            creds_mod, "default_file_path", return_value=self.path
+        with (
+            patch.object(creds_mod, "read_vault", return_value=(None, None, [])),
+            patch.object(creds_mod, "default_file_path", return_value=self.path),
         ):
             creds, label = load_credentials("auto", None)
         self.assertEqual(creds.email, "user@example.com")
         self.assertTrue(label.startswith("file "))
 
     def test_auto_errors_when_non_interactive_and_empty(self) -> None:
-        with patch.object(creds_mod, "read_vault", return_value=(None, None, [])), patch.object(
-            creds_mod, "default_file_path", return_value=self.path
-        ), patch.object(
-            creds_mod, "legacy_default_file_paths", return_value=(self.path.with_name("absent.json"),)
-        ), patch.object(sys, "stdin", io.StringIO("")):
-            with self.assertRaisesRegex(CredentialError, "no My2N credentials found"):
-                load_credentials("auto", None)
+        with (
+            patch.object(creds_mod, "read_vault", return_value=(None, None, [])),
+            patch.object(creds_mod, "default_file_path", return_value=self.path),
+            patch.object(creds_mod, "legacy_default_file_paths", return_value=(self.path.with_name("absent.json"),)),
+            patch.object(sys, "stdin", io.StringIO("")),
+            self.assertRaisesRegex(CredentialError, "no My2N credentials found"),
+        ):
+            load_credentials("auto", None)
 
     def test_default_paths_use_tndoor_and_legacy_dirs(self) -> None:
         env_name = "APPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"
@@ -185,12 +191,14 @@ class CredentialSourceTests(unittest.TestCase):
         root = Path(self.tempdir.name)
         legacy = root / "my2n-door" / "credentials.json"
         write_file_credentials(legacy, Credentials(email="user@example.com", password="pw"))
-        with patch.object(creds_mod, "read_vault", return_value=(None, None, [])), patch.object(
-            creds_mod, "default_file_path", return_value=self.path
-        ), patch.object(
-            creds_mod,
-            "legacy_default_file_paths",
-            return_value=(root / "2ndoor" / "credentials.json", legacy),
+        with (
+            patch.object(creds_mod, "read_vault", return_value=(None, None, [])),
+            patch.object(creds_mod, "default_file_path", return_value=self.path),
+            patch.object(
+                creds_mod,
+                "legacy_default_file_paths",
+                return_value=(root / "2ndoor" / "credentials.json", legacy),
+            ),
         ):
             creds, label = load_credentials("auto", None)
         self.assertEqual(creds.email, "user@example.com")
@@ -201,10 +209,14 @@ class FakeVault(VaultBackend):
     """In-memory vault backend for helper tests."""
 
     def __init__(self, label: str, persistent: bool = True) -> None:
-        self.label = label
+        self._label = label
         self.persistent = persistent
         self.payload: str | None = None
         self.fail_write = False
+
+    @property
+    def label(self) -> str:
+        return self._label
 
     def read(self) -> str | None:
         return self.payload
@@ -224,9 +236,7 @@ class VaultHelperTests(unittest.TestCase):
     """Vault selection, serialization, and fallback logic."""
 
     def test_serialize_credentials_is_compact_and_ordered(self) -> None:
-        payload = serialize_credentials(
-            Credentials(email="user@example.com", password="pw", device="d1", switch=2)
-        )
+        payload = serialize_credentials(Credentials(email="user@example.com", password="pw", device="d1", switch=2))
         self.assertEqual(payload, '{"email":"user@example.com","password":"pw","device":"d1","switch":2}')
 
     def test_write_and_read_roundtrip(self) -> None:
@@ -262,9 +272,11 @@ class VaultHelperTests(unittest.TestCase):
     def test_read_vault_invalid_payload(self) -> None:
         broken = FakeVault("broken")
         broken.payload = "not json"
-        with patch.object(creds_mod, "get_vault_backends", return_value=[broken]):
-            with self.assertRaisesRegex(CredentialError, "not valid JSON"):
-                read_vault()
+        with (
+            patch.object(creds_mod, "get_vault_backends", return_value=[broken]),
+            self.assertRaisesRegex(CredentialError, "not valid JSON"),
+        ):
+            read_vault()
 
 
 if __name__ == "__main__":

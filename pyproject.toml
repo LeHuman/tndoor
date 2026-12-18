@@ -29,6 +29,9 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+dev = ["mypy", "ruff"]
+
 [project.scripts]
 tndoor = "tndoor.cli:main"
 
@@ -37,3 +40,15 @@ include = ["tndoor*"]
 
 [tool.setuptools.package-data]
 tndoor = ["py.typed"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = [".work"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["tndoor", "tests"]

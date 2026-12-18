@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import io
 import unittest
+from collections.abc import Sequence
 from contextlib import redirect_stdout
-from typing import Sequence
 
 from tndoor.errors import ApiError, My2nError
 from tndoor.models import AccessDevice, DeviceCredentials, DoorSwitch, DoorTarget, MobileDevice
@@ -42,6 +42,7 @@ class DummyApi:
         self.phonebooks = phonebooks
 
     def list_mobile_devices(self, token: str) -> list[MobileDevice]:
+        del token
         return self.mobiles
 
     def phonebook(self, credentials: DeviceCredentials) -> list[AccessDevice]:
@@ -94,9 +95,8 @@ class ResolveTargetTests(unittest.TestCase):
 
     def test_bad_selectors(self) -> None:
         for bad in ("missing", "3", ""):
-            with self.subTest(bad=bad):
-                with self.assertRaises(My2nError):
-                    resolve_target(self.targets, bad)
+            with self.subTest(bad=bad), self.assertRaises(My2nError):
+                resolve_target(self.targets, bad)
 
     def test_legacy_mobile_id(self) -> None:
         single = [make_target()]

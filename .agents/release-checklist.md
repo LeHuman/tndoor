@@ -4,9 +4,14 @@ Use this before tagging or publishing a release. Do not push or tag unless the
 user asks.
 
 1. Update the version in both `tndoor/__init__.py` and `pyproject.toml`.
-2. Run the test suite from a clean checkout:
+2. Install the dev extras and run the quality gates and test suite from a clean
+   checkout:
 
    ```sh
+   python -m pip install ".[dev]"
+   ruff check .
+   ruff format --check .
+   mypy
    python -m unittest discover -s tests -v
    ```
 

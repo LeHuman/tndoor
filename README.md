@@ -138,13 +138,19 @@ JSON format:
 
 ## Development
 
-Run the test suite with the standard library:
+Install the package with the development tools (Ruff and mypy), then run the
+lint, format, type, and test checks:
 
 ```sh
+python -m pip install ".[dev]"
+ruff check .
+ruff format --check .
+mypy
 python -m unittest discover -s tests -v
 ```
 
-The package lives in `tndoor/`; tests live in `tests/`.
+Ruff and mypy configuration live in `pyproject.toml`. The package lives in
+`tndoor/`; tests live in `tests/`.
 
 ## License
 

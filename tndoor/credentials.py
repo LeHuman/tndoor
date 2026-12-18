@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
 import os
@@ -18,13 +19,18 @@ from .util import ci_get, normalize_base_url
 from .vaults import VaultBackend, get_vault_backends
 
 
+def _is_windows() -> bool:
+    """Return whether this process is running on Windows."""
+    return os.name == "nt"
+
+
 def _config_root() -> Path:
     """Return the per-user configuration root for this platform."""
-    if os.name == "nt":
+    if _is_windows():
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
         return Path(base)
-    base = os.environ.get("XDG_CONFIG_HOME")
-    return Path(base).expanduser() if base else Path.home() / ".config"
+    xdg_base = os.environ.get("XDG_CONFIG_HOME")
+    return Path(xdg_base).expanduser() if xdg_base else Path.home() / ".config"
 
 
 def default_file_path() -> Path:
@@ -149,7 +155,7 @@ def read_file_credentials(path: Path | str) -> Credentials:
         raise CredentialError(f"credentials file not found: {file_path}") from None
     except OSError as exc:
         raise CredentialError(f"cannot read credentials file {file_path}: {exc}") from None
-    if os.name != "nt":
+    if not _is_windows():
         try:
             mode = stat.S_IMODE(file_path.stat().st_mode)
             if mode & 0o077:
@@ -168,11 +174,9 @@ def write_file_credentials(path: Path | str, creds: Credentials) -> Path:
     try:
         parent_existed = file_path.parent.exists()
         file_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt" and (not parent_existed or file_path.parent == default_file_path().parent):
-            try:
+        if not _is_windows() and (not parent_existed or file_path.parent == default_file_path().parent):
+            with contextlib.suppress(OSError):
                 os.chmod(file_path.parent, 0o700)
-            except OSError:
-                pass
         text = json.dumps(_credentials_to_dict(creds), indent=2) + "\n"
         fd, tmp_name = tempfile.mkstemp(prefix=".credentials.", suffix=".tmp", dir=str(file_path.parent))
         try:
@@ -180,20 +184,16 @@ def write_file_credentials(path: Path | str, creds: Credentials) -> Path:
                 handle.write(text)
                 handle.flush()
                 os.fsync(handle.fileno())
-            if os.name != "nt":
+            if not _is_windows():
                 os.chmod(tmp_name, 0o600)
             os.replace(tmp_name, file_path)
         except BaseException:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
-            except OSError:
-                pass
             raise
-        if os.name != "nt":
-            try:
+        if not _is_windows():
+            with contextlib.suppress(OSError):
                 os.chmod(file_path, 0o600)
-            except OSError:
-                pass
     except OSError as exc:
         raise CredentialError(f"cannot write credentials file {file_path}: {exc}") from None
     return file_path
@@ -244,9 +244,7 @@ def read_vault() -> tuple[Credentials | None, VaultBackend | None, list[str]]:
         try:
             obj = json.loads(payload)
         except json.JSONDecodeError as exc:
-            raise CredentialError(
-                f"credentials stored in {backend.label} are not valid JSON: {exc}"
-            ) from None
+            raise CredentialError(f"credentials stored in {backend.label} are not valid JSON: {exc}") from None
         creds = credentials_from_dict(obj, backend.label)
         return creds, backend, reasons
     return None, None, reasons

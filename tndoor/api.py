@@ -21,7 +21,7 @@ from .constants import (
 )
 from .errors import ApiError
 from .models import AccessDevice, DeviceCredentials, DoorSwitch, MobileDevice
-from .transport import Header, HttpTransport, HttpResponse, StdlibTransport
+from .transport import Header, HttpResponse, HttpTransport, StdlibTransport
 from .util import ci_get, normalize_base_url
 
 _ERROR_DETAIL_KEYS = ("errorCode", "code", "message", "error", "error_description", "title", "detail")
@@ -102,9 +102,7 @@ def basic_auth(cred_id: str, cred_password: str) -> str:
     try:
         raw = f"{cred_id}:{cred_password}".encode("iso-8859-1")
     except UnicodeEncodeError:
-        raise ApiError(
-            "device credentials contain characters outside ISO-8859-1; cannot build Basic auth"
-        ) from None
+        raise ApiError("device credentials contain characters outside ISO-8859-1; cannot build Basic auth") from None
     return "Basic " + base64.b64encode(raw).decode("ascii")
 
 

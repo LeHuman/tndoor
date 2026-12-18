@@ -35,10 +35,7 @@ def normalize_base_url(url: str | None) -> str:
     """
     value = (url or "").strip() or DEFAULT_BASE_URL
     if not value.startswith("https://"):
-        if value.startswith("http://"):
-            value = value.replace("http://", "https://", 1)
-        else:
-            value = "https://" + value
+        value = value.replace("http://", "https://", 1) if value.startswith("http://") else "https://" + value
     if not value.endswith("/"):
         value += "/"
     value = value.replace("middleware/api/hipmo/", "")

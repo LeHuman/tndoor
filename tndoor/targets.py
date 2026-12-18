@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import sys
-from typing import Sequence
+from collections.abc import Sequence
+from typing import Protocol
 
-from .api import My2nApi
 from .constants import DEFAULT_SWITCH
 from .errors import ApiError, My2nError
-from .models import DoorTarget, MobileDevice
+from .models import AccessDevice, DeviceCredentials, DoorTarget, MobileDevice
+
+
+class TargetApi(Protocol):
+    """API operations required to resolve door targets."""
+
+    def list_mobile_devices(self, token: str) -> list[MobileDevice]: ...
+
+    def phonebook(self, credentials: DeviceCredentials) -> list[AccessDevice]: ...
 
 
 def _format_name_id(name: str, device_id: str) -> str:
@@ -22,7 +30,7 @@ def format_target(target: DoorTarget) -> str:
     return _format_name_id(target.name, target.id)
 
 
-def load_targets(api: My2nApi, token: str) -> tuple[list[DoorTarget], list[str]]:
+def load_targets(api: TargetApi, token: str) -> tuple[list[DoorTarget], list[str]]:
     """Fetch doors for every mobile device that has SDK credentials.
 
     Returns the resolved targets plus a list of non-fatal errors for mobile
@@ -73,9 +81,7 @@ def resolve_target(targets: Sequence[DoorTarget], spec: str) -> DoorTarget:
         return mobile_matches[0]
     if len(mobile_matches) > 1:
         ids = ", ".join(target.id for target in mobile_matches)
-        raise My2nError(
-            f"multiple door devices belong to mobile device {spec!r} (ids: {ids}); use the door device id"
-        )
+        raise My2nError(f"multiple door devices belong to mobile device {spec!r} (ids: {ids}); use the door device id")
     if spec.isdigit():
         index = int(spec)
         if 1 <= index <= len(targets):
@@ -201,8 +207,7 @@ def choose_switch(target: DoorTarget, cli_switch: int | None, stored_switch: int
         raise My2nError("--switch must be >= 1")
     if indexes and switch not in indexes:
         raise My2nError(
-            f"switch {switch} is not offered by {format_target(target)} "
-            f"(available switches: {format_switches(target)})"
+            f"switch {switch} is not offered by {format_target(target)} (available switches: {format_switches(target)})"
         )
     return switch
 
@@ -224,7 +229,9 @@ def print_targets(targets: Sequence[DoorTarget]) -> None:
                 "yes" if target.openable else "no",
             )
         )
-    widths = [max(len(headers[column]), max((len(row[column]) for row in rows), default=0)) for column in range(len(headers))]
+    widths = [
+        max(len(headers[column]), max((len(row[column]) for row in rows), default=0)) for column in range(len(headers))
+    ]
 
     def fmt(values: Sequence[str]) -> str:
         return "  ".join(str(value).ljust(widths[index]) for index, value in enumerate(values)).rstrip()

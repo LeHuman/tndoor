@@ -35,9 +35,7 @@ class NormalizeBaseUrlTests(unittest.TestCase):
     def test_paths_and_case_sensitivity(self) -> None:
         self.assertEqual(normalize_base_url("https://x.test/api"), "https://x.test/api/")
         self.assertEqual(normalize_base_url("https://x.test/middleware/api/hipmo/"), "https://x.test/")
-        self.assertEqual(
-            normalize_base_url("http://x.test/middleware/api/hipmc/v1/"), "https://x.test/"
-        )
+        self.assertEqual(normalize_base_url("http://x.test/middleware/api/hipmc/v1/"), "https://x.test/")
         self.assertEqual(normalize_base_url("HTTP://x.test"), "https://HTTP://x.test/")
         self.assertEqual(normalize_base_url("HTTPS://x.test"), "https://HTTPS://x.test/")
         self.assertEqual(normalize_base_url("http://x/http://y"), "https://x/http://y/")

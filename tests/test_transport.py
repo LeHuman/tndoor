@@ -7,9 +7,10 @@ import re
 import socket
 import threading
 import unittest
+from unittest.mock import patch
 
 from tndoor.api import auth_headers, compact_json
-from tndoor.transport import StdlibTransport
+from tndoor.transport import StdlibTransport, _proxy_for
 
 TRACEPARENT_RE = re.compile(rb"traceparent: 00-[0-9a-f]{32}-[0-9a-f]{16}-01\r\n")
 
@@ -29,8 +30,7 @@ class CaptureServer:
         self.port = self.sock.getsockname()[1]
         self.requests: list[bytes] = []
         self.response = (
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
-            b"Connection: close\r\n\r\n{}"
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
         )
         self._stop = False
         self.thread = threading.Thread(target=self._serve, daemon=True)
@@ -67,6 +67,20 @@ class CaptureServer:
         self.sock.close()
 
 
+class ProxyParsingTests(unittest.TestCase):
+    """Environment proxy parsing."""
+
+    def test_bare_https_proxy_host_uses_http_proxy_default_port(self) -> None:
+        with (
+            patch("urllib.request.getproxies", return_value={"https": "proxy.example:8080"}),
+            patch("urllib.request.proxy_bypass", return_value=False),
+        ):
+            self.assertEqual(
+                _proxy_for("https", "my2n.com"),
+                ("proxy.example", 8080, None),
+            )
+
+
 class TransportWireTests(unittest.TestCase):
     """Exercise the exact request bytes and response handling."""
 
@@ -87,15 +101,12 @@ class TransportWireTests(unittest.TestCase):
     def setUp(self) -> None:
         self.server.requests.clear()
         self.server.response = (
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
-            b"Connection: close\r\n\r\n{}"
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
         )
 
     def test_auth_post_wire_format(self) -> None:
         body = compact_json({"username": "user@example.com", "password": "p\u00e4ss"})
-        response = self.transport.request(
-            "POST", self.base + "/middleware/api/mobile/v1/auth", [], data=body
-        )
+        response = self.transport.request("POST", self.base + "/middleware/api/mobile/v1/auth", [], data=body)
         self.assertEqual(response.status, 200)
         raw = self.server.requests[-1]
         self.assertRegex(raw, TRACEPARENT_RE)

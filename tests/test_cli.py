@@ -39,9 +39,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(_resolve_source(args), "vault")
 
     def test_setup_and_forget_options(self) -> None:
-        args = self.parser.parse_args(
-            ["setup", "--store", "file", "--device", "9001", "--switch", "2", "--no-verify"]
-        )
+        args = self.parser.parse_args(["setup", "--store", "file", "--device", "9001", "--switch", "2", "--no-verify"])
         self.assertEqual(args.store, "file")
         self.assertEqual(args.device, "9001")
         self.assertEqual(args.switch, 2)
@@ -66,12 +64,15 @@ class FakeApi:
         self.opened: tuple[DeviceCredentials, str, int] | None = None
 
     def login(self, email: str, password: str) -> str:
+        del email, password
         return "tok"
 
     def list_mobile_devices(self, token: str) -> list[MobileDevice]:
+        del token
         return [MobileDevice("123", "Front", "2N IP", DeviceCredentials("7", "pw"))]
 
     def phonebook(self, credentials: DeviceCredentials) -> list[AccessDevice]:
+        del credentials
         return [
             AccessDevice(
                 id="9001",
@@ -94,8 +95,9 @@ class CommandTests(unittest.TestCase):
         args = parser.parse_args(["open"])
         api = FakeApi("https://my2n.com/")
         creds = Credentials(email="user@example.com", password="pw", device="123")
-        with patch("tndoor.cli.load_credentials", return_value=(creds, "test")), patch(
-            "tndoor.cli.My2nApi", return_value=api
+        with (
+            patch("tndoor.cli.load_credentials", return_value=(creds, "test")),
+            patch("tndoor.cli.My2nApi", return_value=api),
         ):
             buffer = io.StringIO()
             with redirect_stdout(buffer):

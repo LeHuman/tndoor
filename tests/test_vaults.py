@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
 import unittest
 import uuid
 
+from tndoor.errors import VaultError
 from tndoor.vaults import KeyctlVault, LibsecretVault, WindowsCredentialVault, get_vault_backends
+
+
+def _is_windows() -> bool:
+    """Return whether this test process is running on Windows."""
+    return os.name == "nt"
+
+
+def _is_linux() -> bool:
+    """Return whether this test process is running on Linux."""
+    return sys.platform.startswith("linux")
 
 
 class VaultSelectionTests(unittest.TestCase):
@@ -16,16 +28,18 @@ class VaultSelectionTests(unittest.TestCase):
 
     def test_backend_types(self) -> None:
         backends = get_vault_backends()
-        if os.name == "nt":
+        if _is_windows():
             self.assertEqual([type(backend) for backend in backends], [WindowsCredentialVault])
-            self.assertEqual(
-                backends[0].legacy_targets, ("2ndoor:credentials", "my2n-door:credentials")
-            )
-        elif sys.platform.startswith("linux"):
+            backend = backends[0]
+            if not isinstance(backend, WindowsCredentialVault):
+                self.fail("expected Windows Credential Manager backend")
+            self.assertEqual(backend.legacy_targets, ("2ndoor:credentials", "my2n-door:credentials"))
+        elif _is_linux():
             self.assertEqual([type(backend) for backend in backends], [LibsecretVault, KeyctlVault])
-            self.assertEqual(
-                backends[1].legacy_descs, ("2ndoor:credentials", "my2n-door:credentials")
-            )
+            backend = backends[1]
+            if not isinstance(backend, KeyctlVault):
+                self.fail("expected keyctl backend")
+            self.assertEqual(backend.legacy_descs, ("2ndoor:credentials", "my2n-door:credentials"))
         else:
             self.assertEqual(backends, [])
 
@@ -69,10 +83,8 @@ class KeyctlVaultTests(unittest.TestCase):
             self.assertIsNone(vault.read())
             self.assertFalse(vault.delete())
         finally:
-            try:
+            with contextlib.suppress(VaultError):
                 vault.delete()
-            except Exception:
-                pass
 
     def test_legacy_desc_fallback(self) -> None:
         new_desc = self._new_desc("new")
@@ -87,10 +99,8 @@ class KeyctlVaultTests(unittest.TestCase):
             self.assertIsNone(old_vault.read())
         finally:
             for temp in (old_vault, vault):
-                try:
+                with contextlib.suppress(VaultError):
                     temp.delete()
-                except Exception:
-                    pass
 
 
 if __name__ == "__main__":

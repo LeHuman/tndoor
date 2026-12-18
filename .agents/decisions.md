@@ -209,6 +209,35 @@ Default base URL: `https://my2n.com/`. Override with `--base-url` or stored
 - Switch `0`, `1`, and `2` all returned 500 while the mobile API device ID was
   used; once the phonebook access-device ID was used, switch `1` returned 204.
 
+## D14. Quality baseline and lint/type cleanup
+
+- A dedicated Python quality pass cleaned up lint and type diagnostics without
+  adding runtime dependencies:
+  - vault backend labels are read-only properties, so the dynamic libsecret
+    label is compatible with the base backend class;
+  - imports use `collections.abc`; subprocess calls whose return codes are
+    inspected pass `check=False`; exception handling catches expected
+    backend/transport/OS errors instead of broad `Exception`;
+  - setup and transport logic are split into smaller helpers, and target
+    resolution accepts a narrow `TargetApi` protocol so tests can use
+    structural doubles;
+  - tests narrow platform-specific vault fields before access and omit unused
+    parameter names.
+- The baseline lives in `pyproject.toml`: Ruff with `target-version = "py310"`,
+  `line-length = 120`, and rules `E4, E7, E9, F, I, UP, B, SIM`; mypy with
+  `python_version = "3.10"` over `tndoor` and `tests`. Ruff and mypy are
+  dev-only optional dependencies; runtime dependencies remain empty.
+- CI runs the unittest suite plus Ruff check, Ruff format check, and mypy
+  across the supported OS/Python matrix.
+- Follow-ups (not required for the current release):
+  - Distinguish a missing vault key from an inaccessible keyring/tool error so
+    read/delete do not report "not found" when a backend failed.
+  - Audit credential-file permission handling and vault subprocess behavior on
+    each platform, preserving atomic replacement and avoiding secrets in output.
+  - Keep protocol-sensitive HTTP behavior anchored to focused transport tests;
+    cleanup must not change headers, redirects, Basic-auth encoding, or the
+    distinction between mobile-device and access-device IDs.
+
 ## Open / deferred decisions
 
 - Android widget: not started. A future implementation could invoke the CLI or

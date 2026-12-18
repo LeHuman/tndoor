@@ -10,14 +10,16 @@ existing installs keep working after renames.
 from __future__ import annotations
 
 import ctypes
+import importlib
 import os
 import re
 import shutil
 import subprocess
 import sys
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from functools import lru_cache
-from typing import Any, Sequence
+from typing import Any
 
 from .constants import (
     KEYCTL_DESC,
@@ -34,11 +36,35 @@ from .constants import (
 from .errors import VaultError, VaultUnavailable
 
 
+def _is_windows() -> bool:
+    """Return whether this process is running on Windows."""
+    return os.name == "nt"
+
+
+def _is_linux() -> bool:
+    """Return whether this process is running on Linux."""
+    return sys.platform.startswith("linux")
+
+
+def _windows_last_error() -> int:
+    """Return the calling thread's last Windows error code."""
+    return ctypes.get_last_error()  # type: ignore[attr-defined]
+
+
+def _windows_format_error(err: int) -> str:
+    """Return the formatted Windows error message for ``err``."""
+    return ctypes.FormatError(err).strip()  # type: ignore[attr-defined]
+
+
 class VaultBackend(ABC):
     """A credential storage backend."""
 
-    label: str = "credential vault"
     persistent: bool = True
+
+    @property
+    def label(self) -> str:
+        """Return a human-readable backend name."""
+        return "credential vault"
 
     @abstractmethod
     def read(self) -> str | None:
@@ -97,8 +123,12 @@ def _load_windows_api() -> tuple[Any, type[Any]]:
 class WindowsCredentialVault(VaultBackend):
     """Windows Credential Manager generic credential."""
 
-    label = "Windows Credential Manager"
     persistent = True
+
+    @property
+    def label(self) -> str:
+        """Return the backend's human-readable name."""
+        return "Windows Credential Manager"
 
     def __init__(
         self,
@@ -109,21 +139,21 @@ class WindowsCredentialVault(VaultBackend):
         self.legacy_targets = tuple(legacy_targets)
 
     def _api(self) -> tuple[Any, type[Any]]:
-        if os.name != "nt":
+        if not _is_windows():
             raise VaultUnavailable("Windows Credential Manager is only available on Windows")
         try:
             return _load_windows_api()
-        except Exception as exc:
+        except (AttributeError, OSError) as exc:
             raise VaultUnavailable(f"cannot load Windows Credential Manager API: {exc}") from None
 
     def _read_target(self, target: str) -> str | None:
         advapi32, credential_type = self._api()
         pcred = ctypes.POINTER(credential_type)()
         if not advapi32.CredReadW(target, 1, 0, ctypes.byref(pcred)):
-            err = ctypes.get_last_error()
+            err = _windows_last_error()
             if err == 1168:  # ERROR_NOT_FOUND
                 return None
-            raise VaultError(f"CredReadW failed: {ctypes.FormatError(err).strip()} (error {err})")
+            raise VaultError(f"CredReadW failed: {_windows_format_error(err)} (error {err})")
         try:
             cred = pcred.contents
             size = cred.CredentialBlobSize
@@ -151,29 +181,30 @@ class WindowsCredentialVault(VaultBackend):
         advapi32, credential_type = self._api()
         data = payload.encode("utf-16-le")
         buf = (ctypes.c_char * len(data)).from_buffer_copy(data)
-        cred = credential_type()
-        cred.Flags = 0
-        cred.Type = 1  # CRED_TYPE_GENERIC
-        cred.TargetName = self.target
-        cred.Comment = VAULT_LABEL
-        cred.CredentialBlobSize = len(data)
-        cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
-        cred.Persist = 2  # CRED_PERSIST_LOCAL_MACHINE
-        cred.AttributeCount = 0
-        cred.Attributes = None
-        cred.TargetAlias = None
-        cred.UserName = "tndoor"
+        cred = credential_type(
+            Flags=0,
+            Type=1,  # CRED_TYPE_GENERIC
+            TargetName=self.target,
+            Comment=VAULT_LABEL,
+            CredentialBlobSize=len(data),
+            CredentialBlob=ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte)),
+            Persist=2,  # CRED_PERSIST_LOCAL_MACHINE
+            AttributeCount=0,
+            Attributes=None,
+            TargetAlias=None,
+            UserName="tndoor",
+        )
         if not advapi32.CredWriteW(ctypes.byref(cred), 0):
-            err = ctypes.get_last_error()
-            raise VaultError(f"CredWriteW failed: {ctypes.FormatError(err).strip()} (error {err})")
+            err = _windows_last_error()
+            raise VaultError(f"CredWriteW failed: {_windows_format_error(err)} (error {err})")
 
     def _delete_target(self, target: str) -> bool:
         advapi32, _ = self._api()
         if not advapi32.CredDeleteW(target, 1, 0):
-            err = ctypes.get_last_error()
+            err = _windows_last_error()
             if err == 1168:  # ERROR_NOT_FOUND
                 return False
-            raise VaultError(f"CredDeleteW failed: {ctypes.FormatError(err).strip()} (error {err})")
+            raise VaultError(f"CredDeleteW failed: {_windows_format_error(err)} (error {err})")
         return True
 
     def delete(self) -> bool:
@@ -184,16 +215,15 @@ class WindowsCredentialVault(VaultBackend):
         return deleted
 
 
-def _load_secret_gi() -> Any | None:
-    """Import PyGObject's Secret module, or return ``None`` when unavailable."""
+def _load_secret_gi() -> tuple[Any, type[Exception]] | None:
+    """Import PyGObject's Secret module and its expected error type, if available."""
     try:
-        import gi  # type: ignore[import-not-found]
-
+        gi = importlib.import_module("gi")
         gi.require_version("Secret", "1")
-        from gi.repository import Secret  # type: ignore[import-not-found]
-
-        return Secret
-    except Exception:
+        secret = importlib.import_module("gi.repository.Secret")
+        glib = importlib.import_module("gi.repository.GLib")
+        return secret, glib.Error
+    except (AttributeError, ImportError, ValueError):
         return None
 
 
@@ -205,13 +235,12 @@ class LibsecretVault(VaultBackend):
     def __init__(self) -> None:
         self._mode: str | None = None
         self._Secret: Any = None
+        self._glib_error: type[BaseException] = RuntimeError
         self._schema: Any = None
         self._legacy_schemas: list[Any] = []
         self._collection_path: str | None = None
         self._attrs = {"service": VAULT_SERVICE, "account": VAULT_ACCOUNT}
-        self._legacy_attrs = [
-            {"service": service, "account": VAULT_ACCOUNT} for service in LEGACY_VAULT_SERVICES
-        ]
+        self._legacy_attrs = [{"service": service, "account": VAULT_ACCOUNT} for service in LEGACY_VAULT_SERVICES]
         self._tool: str | None = None
 
     @property
@@ -225,15 +254,14 @@ class LibsecretVault(VaultBackend):
         """Select the GI bindings or ``secret-tool`` and verify a default collection."""
         if self._mode is not None:
             return
-        secret = _load_secret_gi()
-        if secret is not None:
+        loaded_gi = _load_secret_gi()
+        if loaded_gi is not None:
+            secret, glib_error = loaded_gi
             try:
                 service = secret.Service.get_sync(secret.ServiceFlags.NONE, None)
                 service.load_collections_sync(None)
-                collection = secret.Collection.for_alias_sync(
-                    service, "default", secret.CollectionFlags.NONE, None
-                )
-            except Exception as exc:
+                collection = secret.Collection.for_alias_sync(service, "default", secret.CollectionFlags.NONE, None)
+            except glib_error as exc:
                 raise VaultUnavailable(f"libsecret error: {exc}") from None
             if collection is None:
                 raise VaultUnavailable(
@@ -252,6 +280,7 @@ class LibsecretVault(VaultBackend):
                 for schema_name in LEGACY_LIBSECRET_SCHEMAS
             ]
             self._collection_path = collection.get_object_path()
+            self._glib_error = glib_error
             self._mode = "gi"
             return
         tool = shutil.which("secret-tool")
@@ -271,6 +300,7 @@ class LibsecretVault(VaultBackend):
                 encoding="utf-8",
                 capture_output=True,
                 timeout=20,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             raise VaultUnavailable("secret-tool timed out (is the keyring unlocked?)") from None
@@ -288,20 +318,18 @@ class LibsecretVault(VaultBackend):
             return None
         raise VaultUnavailable(stderr or f"secret-tool lookup failed with exit code {proc.returncode}")
 
-    def read(self) -> str | None:
-        self._load()
-        if self._mode == "gi":
-            try:
-                value = self._Secret.password_lookup_sync(self._schema, self._attrs, None)
+    def _read_gi(self) -> str | None:
+        schemas = [(self._schema, self._attrs), *zip(self._legacy_schemas, self._legacy_attrs, strict=True)]
+        try:
+            for schema, attrs in schemas:
+                value = self._Secret.password_lookup_sync(schema, attrs, None)
                 if value:
                     return value
-                for schema, attrs in zip(self._legacy_schemas, self._legacy_attrs):
-                    value = self._Secret.password_lookup_sync(schema, attrs, None)
-                    if value:
-                        return value
-            except Exception as exc:
-                raise VaultError(f"libsecret lookup failed: {exc}") from None
-            return None
+        except self._glib_error as exc:
+            raise VaultError(f"libsecret lookup failed: {exc}") from None
+        return None
+
+    def _read_tool(self) -> str | None:
         value = self._lookup_tool(VAULT_SERVICE)
         if value is not None:
             return value
@@ -312,6 +340,12 @@ class LibsecretVault(VaultBackend):
             if value is not None:
                 return value
         return None
+
+    def read(self) -> str | None:
+        self._load()
+        if self._mode == "gi":
+            return self._read_gi()
+        return self._read_tool()
 
     def write(self, payload: str) -> None:
         self._load()
@@ -325,7 +359,7 @@ class LibsecretVault(VaultBackend):
                     payload,
                     None,
                 )
-            except Exception as exc:
+            except self._glib_error as exc:
                 raise VaultUnavailable(f"libsecret store failed: {exc}") from None
             if not ok:
                 raise VaultError("libsecret store returned false")
@@ -335,32 +369,29 @@ class LibsecretVault(VaultBackend):
             input_text=payload,
         )
         if proc.returncode != 0:
-            raise VaultUnavailable(
-                proc.stderr.strip() or f"secret-tool store failed with exit code {proc.returncode}"
-            )
+            raise VaultUnavailable(proc.stderr.strip() or f"secret-tool store failed with exit code {proc.returncode}")
 
-    def delete(self) -> bool:
-        self._load()
-        if self._mode == "gi":
-            removed = False
-            pairs = [(self._schema, self._attrs), *zip(self._legacy_schemas, self._legacy_attrs)]
-            for schema, attrs in pairs:
-                try:
-                    existing = self._Secret.password_lookup_sync(schema, attrs, None)
-                    if not existing:
-                        continue
-                    ok = self._Secret.password_clear_sync(schema, attrs, None)
-                except Exception as exc:
-                    raise VaultError(f"libsecret clear failed: {exc}") from None
-                if not ok:
-                    raise VaultError("libsecret clear returned false")
-                removed = True
-            return removed
+    def _delete_gi(self) -> bool:
+        removed = False
+        pairs = [(self._schema, self._attrs), *zip(self._legacy_schemas, self._legacy_attrs, strict=True)]
+        for schema, attrs in pairs:
+            try:
+                existing = self._Secret.password_lookup_sync(schema, attrs, None)
+                if not existing:
+                    continue
+                ok = self._Secret.password_clear_sync(schema, attrs, None)
+            except self._glib_error as exc:
+                raise VaultError(f"libsecret clear failed: {exc}") from None
+            if not ok:
+                raise VaultError("libsecret clear returned false")
+            removed = True
+        return removed
+
+    def _delete_tool(self) -> bool:
         removed = False
         services = list(dict.fromkeys([VAULT_SERVICE, *LEGACY_VAULT_SERVICES]))
         for service in services:
-            proc = self._run_tool(["lookup", "service", service, "account", VAULT_ACCOUNT])
-            if proc.returncode != 0:
+            if self._lookup_tool(service) is None:
                 continue
             proc = self._run_tool(["clear", "service", service, "account", VAULT_ACCOUNT])
             if proc.returncode != 0:
@@ -370,12 +401,22 @@ class LibsecretVault(VaultBackend):
             removed = True
         return removed
 
+    def delete(self) -> bool:
+        self._load()
+        if self._mode == "gi":
+            return self._delete_gi()
+        return self._delete_tool()
+
 
 class KeyctlVault(VaultBackend):
     """Linux kernel user keyring backend via ``keyctl`` (cleared on reboot)."""
 
-    label = "Linux kernel keyring (keyctl)"
     persistent = False
+
+    @property
+    def label(self) -> str:
+        """Return the backend's human-readable name."""
+        return "Linux kernel keyring (keyctl)"
 
     def __init__(self, desc: str = KEYCTL_DESC, legacy_descs: Sequence[str] = ()) -> None:
         self.desc = desc
@@ -385,7 +426,7 @@ class KeyctlVault(VaultBackend):
     def _load(self) -> None:
         if self._tool is not None:
             return
-        if os.name == "nt":
+        if _is_windows():
             raise VaultUnavailable("keyctl is only available on Linux")
         tool = shutil.which("keyctl")
         if not tool:
@@ -406,6 +447,7 @@ class KeyctlVault(VaultBackend):
                 encoding="utf-8",
                 capture_output=True,
                 timeout=10,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             raise VaultUnavailable("keyctl timed out") from None
@@ -432,17 +474,15 @@ class KeyctlVault(VaultBackend):
             return proc.stdout
         return None
 
-    def _delete_all(self, desc: str | None = None) -> int:
+    def _delete_all(self, desc: str | None = None) -> bool:
         target_desc = self.desc if desc is None else desc
-        removed = 0
-        for _ in range(100):
+        for attempt in range(100):
             key_id = self._search_id(target_desc)
             if key_id is None:
-                return removed
+                return attempt > 0
             proc = self._run(["unlink", key_id, "@u"])
             if proc.returncode != 0:
                 raise VaultError(proc.stderr.strip() or "keyctl unlink failed")
-            removed += 1
         raise VaultError("too many duplicate keyring entries")
 
     def write(self, payload: str) -> None:
@@ -455,16 +495,16 @@ class KeyctlVault(VaultBackend):
 
     def delete(self) -> bool:
         self._load()
-        removed = 0
+        removed = False
         for desc in (self.desc, *self.legacy_descs):
-            removed += self._delete_all(desc)
-        return removed > 0
+            removed = self._delete_all(desc) or removed
+        return removed
 
 
 def get_vault_backends() -> list[VaultBackend]:
     """Return the vault backends to try, in priority order, for this platform."""
-    if os.name == "nt":
+    if _is_windows():
         return [WindowsCredentialVault(WINDOWS_TARGET, LEGACY_WINDOWS_TARGETS)]
-    if sys.platform.startswith("linux"):
+    if _is_linux():
         return [LibsecretVault(), KeyctlVault(KEYCTL_DESC, LEGACY_KEYCTL_DESCS)]
     return []
