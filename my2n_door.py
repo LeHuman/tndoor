@@ -35,12 +35,14 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
 DEFAULT_BASE_URL = "https://my2n.com/"
 AUTH_PATH = "middleware/api/mobile/v1/auth"
 DEVICES_PATH = "middleware/api/mobile/v1/users/current/devices"
+PHONEBOOK_PATH = "middleware/api/mvsdk/v1/phonebook-with-device-list"
 OPEN_DOOR_PATH = "middleware/api/mvsdk/v1/users/current/open-door"
 DEFAULT_SWITCH = 1
 HTTP_TIMEOUT = 25
@@ -800,17 +802,13 @@ def _proxy_for(scheme: str, host: str):
 
 
 def _ordered_headers(parts: urllib.parse.SplitResult, app_headers, data: Optional[bytes]):
-    """Lay out headers the way Retrofit + OkHttp BridgeInterceptor would for HTTP/1.1."""
-    final = []
-    has_length = any(k.lower() == "content-length" for k, _ in app_headers)
-    inserted_length = has_length or data is None
-    for name, value in app_headers:
-        final.append((name, value))
-        if not inserted_length and name.lower() == "content-type":
-            final.append(("Content-Length", str(len(data))))
-            inserted_length = True
-    if not inserted_length:
-        final.insert(0, ("Content-Length", str(len(data))))
+    """Lay out headers like Retrofit, OkHttp BridgeInterceptor, and the app's traceparent interceptor."""
+    # Retrofit @Header values come first; BridgeInterceptor then appends Content-Type and
+    # Content-Length (OkHttp's Request.Builder.header() removes any existing name and appends).
+    final = list(app_headers)
+    if data is not None:
+        final.append(("Content-Type", JSON_MEDIA_TYPE))
+        final.append(("Content-Length", str(len(data))))
     host = parts.hostname or ""
     if ":" in host:
         host = f"[{host}]"
@@ -822,6 +820,8 @@ def _ordered_headers(parts: urllib.parse.SplitResult, app_headers, data: Optiona
     final.append(("Connection", "Keep-Alive"))
     final.append(("Accept-Encoding", "gzip"))
     final.append(("User-Agent", USER_AGENT))
+    # el4.a adds the cl4 network interceptor, which appends a W3C traceparent to every API request.
+    final.append(("traceparent", "00-" + uuid.uuid4().hex + "-" + uuid.uuid4().hex[:16] + "-01"))
     return final
 
 
@@ -968,9 +968,7 @@ def api_login(base_url: str, email: str, password: str) -> str:
     url = base_url + AUTH_PATH
     # Moshi AuthRequest adapter writes {"username":...,"password":...} in this order.
     payload = _compact_json({"username": email, "password": password})
-    status, _, body = _http_request(
-        "POST", url, [("Content-Type", JSON_MEDIA_TYPE)], data=payload
-    )
+    status, _, body = _http_request("POST", url, [], data=payload)
     if 200 <= status < 300:
         obj = _try_json(body)
         token = None
@@ -1056,6 +1054,77 @@ def api_list_devices(base_url: str, token: str) -> list:
     return devices
 
 
+def api_phonebook(base_url: str, credentials: dict) -> list:
+    """List the access devices (doors/intercoms) reachable through a mobile device's credentials."""
+    url = base_url + PHONEBOOK_PATH
+    headers = [("Authorization", _basic_auth(credentials["id"], credentials["password"]))]
+    status, _, body = _http_request("GET", url, headers)
+    if not (200 <= status < 300):
+        if status == 401:
+            msg = "could not load door devices (HTTP 401): device credentials were rejected"
+        else:
+            msg = f"could not load door devices (HTTP {status})"
+            detail = _error_detail(body)
+            if detail:
+                msg += f": {detail}"
+        raise ApiError(msg)
+    obj = _try_json(body)
+    raw_devices: Any = None
+    if isinstance(obj, dict):
+        raw_devices = _ci_get(obj, "devices", "results", "items")
+    elif isinstance(obj, list):
+        raw_devices = obj
+    if not isinstance(raw_devices, list):
+        raise ApiError("unexpected door device list response from My2N")
+
+    doors = []
+    for item in raw_devices:
+        if not isinstance(item, dict):
+            continue
+        did = _ci_get(item, "deviceId", "id")
+        did_s = "" if did is None else str(did).strip()
+        if not did_s:
+            continue
+        name = _ci_get(item, "name")
+        features_raw = _ci_get(item, "features")
+        features = [str(f) for f in features_raw] if isinstance(features_raw, list) else []
+        if isinstance(features_raw, list):
+            openable = any(f.upper() == "UNLOCK_OVER_API" for f in features)
+        else:
+            openable = True
+        switches = []
+        raw_switches = _ci_get(item, "switches")
+        if isinstance(raw_switches, list):
+            for sw in raw_switches:
+                if not isinstance(sw, dict):
+                    continue
+                raw_index = _ci_get(sw, "index")
+                try:
+                    index = int(raw_index)
+                except (TypeError, ValueError):
+                    continue
+                sw_name = _ci_get(sw, "name")
+                dtmf = _ci_get(sw, "dtmfCode", "dtmf_code")
+                switches.append(
+                    {
+                        "index": index,
+                        "name": "" if sw_name is None else str(sw_name),
+                        "dtmf_code": None if dtmf is None else str(dtmf),
+                    }
+                )
+        switches.sort(key=lambda s: s["index"])
+        doors.append(
+            {
+                "id": did_s,
+                "name": "" if name is None else str(name),
+                "features": features,
+                "switches": switches,
+                "openable": openable,
+            }
+        )
+    return doors
+
+
 def _basic_auth(cred_id: str, cred_password: str) -> str:
     try:
         raw = f"{cred_id}:{cred_password}".encode("iso-8859-1")
@@ -1066,11 +1135,10 @@ def _basic_auth(cred_id: str, cred_password: str) -> str:
 
 def api_open_door(base_url: str, credentials: dict, device_id: str, switch: int) -> None:
     url = base_url + OPEN_DOOR_PATH
-    headers = [
-        ("Content-Type", JSON_MEDIA_TYPE),
-        ("Authorization", _basic_auth(credentials["id"], credentials["password"])),
-    ]
+    # z32.c declares @Header("Authorization") before @Body; BridgeInterceptor adds Content-Type/Length after.
+    headers = [("Authorization", _basic_auth(credentials["id"], credentials["password"]))]
     # Moshi OpenDoorRequest adapter writes {"deviceId":"...","switch":N} in this order.
+    # device_id is the access device id from phonebook-with-device-list (not the mobile API device id).
     payload = _compact_json({"deviceId": str(device_id), "switch": int(switch)})
     status, _, body = _http_request("POST", url, headers, data=payload)
     if 200 <= status < 300:
@@ -1135,13 +1203,29 @@ def resolve_device(devices: list, spec: str) -> dict:
     raise My2nError(f"device {spec!r} not found; run `my2n-door list` to see devices")
 
 
+def resolve_target(targets: list, spec: str) -> dict:
+    try:
+        return resolve_device(targets, spec)
+    except My2nError:
+        spec_s = str(spec).strip()
+        mobile_matches = [t for t in targets if t.get("mobile_id") == spec_s]
+        if len(mobile_matches) == 1:
+            return mobile_matches[0]
+        if len(mobile_matches) > 1:
+            ids = ", ".join(t["id"] for t in mobile_matches)
+            raise My2nError(
+                f"multiple door devices belong to mobile device {spec!r} (ids: {ids}); use the door device id"
+            ) from None
+        raise
+
+
 def _ensure_openable(device: dict) -> None:
     if not device.get("openable") or not device.get("credentials"):
-        raise My2nError(f"device {_fmt_device(device)} does not offer API door opening (no CREDENTIALS service)")
+        raise My2nError(f"device {_fmt_device(device)} does not offer API door opening")
 
 
 def _prompt_openable_device(openable: list) -> dict:
-    print("Openable devices:")
+    print("Openable door devices:")
     for index, device in enumerate(openable, 1):
         print(f"  {index}) {device['name'] or '(unnamed)'} (id {device['id']})")
     for _ in range(3):
@@ -1154,7 +1238,7 @@ def _prompt_openable_device(openable: list) -> dict:
             if 1 <= index <= len(openable):
                 return openable[index - 1]
         try:
-            device = resolve_device(openable, raw)
+            device = resolve_target(openable, raw)
             return device
         except My2nError:
             pass
@@ -1163,7 +1247,7 @@ def _prompt_openable_device(openable: list) -> dict:
 
 
 def _prompt_setup_default(openable: list) -> Optional[dict]:
-    print("Openable devices:")
+    print("Openable door devices:")
     for index, device in enumerate(openable, 1):
         print(f"  {index}) {device['name'] or '(unnamed)'} (id {device['id']})")
     try:
@@ -1177,55 +1261,124 @@ def _prompt_setup_default(openable: list) -> Optional[dict]:
         if 1 <= index <= len(openable):
             return openable[index - 1]
     try:
-        return resolve_device(openable, raw)
+        return resolve_target(openable, raw)
     except My2nError as exc:
         print(f"warning: {exc}; no default device saved", file=sys.stderr)
         return None
 
 
-def choose_device_for_open(devices: list, cli_spec: Optional[str], stored_spec: Optional[str]) -> dict:
-    openable = [d for d in devices if d["openable"]]
+def choose_target_for_open(targets: list, cli_spec: Optional[str], stored_spec: Optional[str]) -> dict:
+    openable = [d for d in targets if d["openable"]]
     if cli_spec is not None:
-        device = resolve_device(devices, cli_spec)
-        _ensure_openable(device)
-        return device
+        target = resolve_target(targets, cli_spec)
+        _ensure_openable(target)
+        return target
     if stored_spec is not None:
         try:
-            device = resolve_device(devices, stored_spec)
+            target = resolve_target(targets, stored_spec)
         except My2nError as exc:
             raise My2nError(
-                f"stored default device {stored_spec!r} could not be resolved: {exc}. "
+                f"stored default door device {stored_spec!r} could not be resolved: {exc}. "
                 "Run `my2n-door list` or `my2n-door setup --device <id>`."
             ) from None
-        _ensure_openable(device)
-        return device
+        _ensure_openable(target)
+        return target
     if len(openable) == 1:
         return openable[0]
     if not openable:
-        raise My2nError("no devices on this account offer API door opening (no CREDENTIALS service)")
+        raise My2nError("no door devices on this account offer API door opening")
     if not sys.stdin.isatty():
         listing = ", ".join(f"{d['name'] or '?'} (id {d['id']})" for d in openable)
         raise My2nError(
-            f"multiple openable devices found: {listing}; pass --device ID/name/# (see `my2n-door list`) "
+            f"multiple openable door devices found: {listing}; pass --device ID/name/# (see `my2n-door list`) "
             "or save a default with `my2n-door setup --device <id>`"
         )
     return _prompt_openable_device(openable)
 
 
-def print_devices(devices: list) -> None:
-    if not devices:
-        print("No devices found on this account.")
+def _switch_indexes(target: dict) -> list:
+    switches = target.get("switches") or []
+    return [sw["index"] for sw in switches if isinstance(sw, dict) and isinstance(sw.get("index"), int)]
+
+
+def _fmt_switches(target: dict) -> str:
+    switches = target.get("switches") or []
+    if not switches:
+        return "-"
+    parts = []
+    for sw in switches:
+        index = sw.get("index")
+        name = (sw.get("name") or "").strip()
+        if name and name != str(index):
+            parts.append(f"{index} ({name})")
+        else:
+            parts.append(str(index))
+    return ", ".join(parts)
+
+
+def _available_switches_msg(target: dict) -> str:
+    return _fmt_switches(target)
+
+
+def choose_switch(target: dict, cli_switch: Optional[int], stored_switch: Optional[int]) -> int:
+    indexes = _switch_indexes(target)
+    if cli_switch is not None:
+        switch = cli_switch
+    elif isinstance(stored_switch, int) and stored_switch >= 1:
+        switch = stored_switch
+    elif not indexes or DEFAULT_SWITCH in indexes:
+        switch = DEFAULT_SWITCH
+    else:
+        switch = min(indexes)
+    if not isinstance(switch, int) or switch < 1:
+        raise My2nError("--switch must be >= 1")
+    if indexes and switch not in indexes:
+        raise My2nError(
+            f"switch {switch} is not offered by {_fmt_device(target)} "
+            f"(available switches: {_available_switches_msg(target)})"
+        )
+    return switch
+
+
+def load_targets(base_url: str, token: str):
+    """Resolve mobile devices to their phonebook access devices (doors/intercoms)."""
+    devices = api_list_devices(base_url, token)
+    targets = []
+    errors = []
+    for mobile in devices:
+        cred = mobile.get("credentials")
+        if not cred:
+            continue
+        try:
+            access_devices = api_phonebook(base_url, cred)
+        except ApiError as exc:
+            errors.append(f"{_fmt_device(mobile)}: {exc}")
+            continue
+        for access in access_devices:
+            target = dict(access)
+            target["credentials"] = cred
+            target["mobile_id"] = mobile["id"]
+            target["mobile_name"] = mobile["name"]
+            targets.append(target)
+    if not targets and errors:
+        raise My2nError("could not load door devices: " + "; ".join(errors))
+    return targets, errors
+
+
+def print_targets(targets: list) -> None:
+    if not targets:
+        print("No door devices found on this account.")
         return
-    headers = ("#", "ID", "Name", "Type", "Openable")
+    headers = ("#", "ID", "Name", "Switches", "Openable")
     rows = []
-    for index, device in enumerate(devices, 1):
+    for index, target in enumerate(targets, 1):
         rows.append(
             (
                 str(index),
-                device["id"] or "-",
-                device["name"] or "-",
-                device["type"] or "-",
-                "yes" if device["openable"] else "no",
+                target["id"] or "-",
+                target["name"] or "-",
+                _fmt_switches(target),
+                "yes" if target["openable"] else "no",
             )
         )
     widths = [max(len(headers[c]), max((len(r[c]) for r in rows), default=0)) for c in range(len(headers))]
@@ -1271,21 +1424,25 @@ def cmd_open(args) -> None:
     creds, _source = load_credentials(_resolve_source(args), args.file)
     base_url = resolve_base_url(args.base_url, creds)
     token = api_login(base_url, creds["email"], creds["password"])
-    devices = api_list_devices(base_url, token)
-    device = choose_device_for_open(devices, args.device, creds.get("device"))
-    switch = args.switch if args.switch is not None else creds.get("switch", DEFAULT_SWITCH)
-    if not isinstance(switch, int) or switch < 1:
-        raise My2nError("--switch must be >= 1")
-    api_open_door(base_url, device["credentials"], device["id"], switch)
-    print(f"Opened {device['name'] or device['id']} (switch {switch}).")
+    targets, errors = load_targets(base_url, token)
+    for err in errors:
+        print(f"warning: {err}", file=sys.stderr)
+    if not targets:
+        raise My2nError("no door devices found on this account")
+    target = choose_target_for_open(targets, args.device, creds.get("device"))
+    switch = choose_switch(target, args.switch, creds.get("switch"))
+    api_open_door(base_url, target["credentials"], target["id"], switch)
+    print(f"Opened {target['name'] or target['id']} (device {target['id']}, switch {switch}).")
 
 
 def cmd_list(args) -> None:
     creds, _source = load_credentials(_resolve_source(args), args.file)
     base_url = resolve_base_url(args.base_url, creds)
     token = api_login(base_url, creds["email"], creds["password"])
-    devices = api_list_devices(base_url, token)
-    print_devices(devices)
+    targets, errors = load_targets(base_url, token)
+    for err in errors:
+        print(f"warning: {err}", file=sys.stderr)
+    print_targets(targets)
 
 
 def cmd_setup(args) -> None:
@@ -1305,16 +1462,18 @@ def cmd_setup(args) -> None:
     creds: dict = {"email": email, "password": password}
     if args.base_url:
         creds["base_url"] = base_url
-    switch = args.switch if args.switch is not None else DEFAULT_SWITCH
     selected = None
+    switch = args.switch if args.switch is not None else DEFAULT_SWITCH
     verified = not args.no_verify
 
     if verified:
         token = api_login(base_url, email, password)
-        devices = api_list_devices(base_url, token)
-        openable = [d for d in devices if d["openable"]]
+        targets, errors = load_targets(base_url, token)
+        for err in errors:
+            print(f"warning: {err}", file=sys.stderr)
+        openable = [d for d in targets if d["openable"]]
         if args.device:
-            selected = resolve_device(devices, args.device)
+            selected = resolve_target(targets, args.device)
             _ensure_openable(selected)
         elif len(openable) == 1:
             selected = openable[0]
@@ -1323,15 +1482,16 @@ def cmd_setup(args) -> None:
                 selected = _prompt_setup_default(openable)
             else:
                 print(
-                    f"warning: {len(openable)} openable devices found; no default device saved (pass --device)",
+                    f"warning: {len(openable)} openable door devices found; no default device saved (pass --device)",
                     file=sys.stderr,
                 )
         else:
             print(
-                "warning: login succeeded, but no devices with API door-opening credentials were found",
+                "warning: login succeeded, but no door devices with API opening were found",
                 file=sys.stderr,
             )
         if selected:
+            switch = choose_switch(selected, args.switch, None)
             creds["device"] = selected["id"]
             creds["switch"] = switch
         elif args.switch is not None:
@@ -1427,10 +1587,10 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  my2n-door                     Open the default device using auto credentials\n"
-            "  my2n-door --device 123456     Open a specific device id\n"
-            "  my2n-door list                List devices on the account\n"
-            "  my2n-door setup               Store credentials + default device\n"
+            "  my2n-door                     Open the default door using auto credentials\n"
+            "  my2n-door --device 123456     Open a specific door device id\n"
+            "  my2n-door list                List door devices and switches on the account\n"
+            "  my2n-door setup               Store credentials + default door device\n"
             "  my2n-door setup --store file  Store credentials in ~/.config/my2n-door/\n"
             "  my2n-door --source prompt     Ask for email/password this run\n"
             "  my2n-door --source file --file ~/my2n.json\n"
@@ -1441,13 +1601,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_open = sub.add_parser("open", help="Open the door (default command)")
     _add_credential_options(p_open)
-    p_open.add_argument("--device", metavar="ID|NAME|#", help="Device id, name, or row # from `list`")
+    p_open.add_argument("--device", metavar="ID|NAME|#", help="Door device id, name, or row # from `list`")
     p_open.add_argument("--switch", type=int, metavar="N", help="Door switch index (default: stored value or 1)")
 
-    p_list = sub.add_parser("list", help="List devices on the account and whether they can be opened via API")
+    p_list = sub.add_parser("list", help="List door devices on the account, their switches, and API availability")
     _add_credential_options(p_list)
 
-    p_setup = sub.add_parser("setup", help="Store credentials and an optional default device")
+    p_setup = sub.add_parser("setup", help="Store credentials and an optional default door device")
     p_setup.add_argument(
         "--store",
         choices=("auto", "vault", "file"),
@@ -1460,7 +1620,7 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Credentials file path (used with --store file or auto fallback); default: {default_file_path()}",
     )
     p_setup.add_argument("--base-url", metavar="URL", help="My2N API base URL (default: https://my2n.com/)")
-    p_setup.add_argument("--device", metavar="ID|NAME|#", help="Save this device as the default")
+    p_setup.add_argument("--device", metavar="ID|NAME|#", help="Save this door device as the default")
     p_setup.add_argument("--switch", type=int, metavar="N", help="Default door switch index (default: 1)")
     p_setup.add_argument("--no-verify", action="store_true", help="Store without logging in or resolving a default device")
 
